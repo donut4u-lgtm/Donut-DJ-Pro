@@ -59,13 +59,13 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(TextView(this).apply {
-            text = "DONUT DJ PRO"
+            text = "DONUT  DJ PRO"
             textSize = 23f
             setTextColor(Color.rgb(0, 225, 255))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(Button(this).apply {
-            text = if (mixerMode) "TURNTABLE MODE" else "MIXER MODE"
+            text = if (mixerMode) "DECKS" else "MIXER"
             isAllCaps = false
             setOnClickListener {
                 mixerMode = !mixerMode
@@ -74,7 +74,7 @@ class MainActivity : AppCompatActivity() {
         })
         root.addView(header)
         root.addView(TextView(this).apply {
-            text = if (mixerMode) "2-CHANNEL DJ MIXER" else "DUAL TURNTABLES"
+            text = if (mixerMode) "PERFORMANCE MIXER  •  2 CHANNEL" else "DUAL DECK PERFORMANCE  •  33⅓ RPM"
             textSize = 12f
             setTextColor(Color.LTGRAY)
             gravity = Gravity.CENTER
@@ -110,8 +110,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildTurntableView() {
-        root.addView(deckPanel(0, true))
-        root.addView(deckPanel(1, true))
+        val decks = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        decks.addView(deckPanel(0, true), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        decks.addView(deckPanel(1, true), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
+        root.addView(decks)
+        root.addView(sectionTitle("CHANNEL LEVELS"))
+        val channels = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        channels.addView(channelStrip("A", 0), LinearLayout.LayoutParams(0, -2, 1f))
+        channels.addView(channelStrip("B", 1), LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(channels)
     }
 
     private fun buildMixerView() {
