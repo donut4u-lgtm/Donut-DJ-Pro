@@ -219,6 +219,63 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, -2, 1.3f))
         controls.addView(djButton("STOP", accent) { player.pause(); player.seekTo(0) }, LinearLayout.LayoutParams(0, -2, 1f))
         panel.addView(controls)
+        val cuePoints = if (index == 0) cueA else cueB
+        val cueRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (cue in 0..2) {
+            cueRow.addView(djButton("HOT CUE " + (cue + 1), accent) {
+                if (cuePoints[cue] == 0L) {
+                    cuePoints[cue] = player.currentPosition.coerceAtLeast(1L)
+                    Toast.makeText(this@MainActivity, "Hot cue saved", Toast.LENGTH_SHORT).show()
+                } else {
+                    player.seekTo(cuePoints[cue])
+                    player.play()
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        panel.addView(cueRow)
+        val loopRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        loopRow.addView(djButton("LOOP IN", accent) {
+            loopStart[index] = player.currentPosition
+            loopEnd[index] = -1L
+            loopActive[index] = false
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        loopRow.addView(djButton("LOOP OUT / EXIT", accent) {
+            if (!loopActive[index] && loopStart[index] >= 0L && player.currentPosition > loopStart[index]) {
+                loopEnd[index] = player.currentPosition
+                loopActive[index] = true
+                player.seekTo(loopStart[index])
+                player.play()
+            } else {
+                loopActive[index] = false
+                loopStart[index] = -1L
+                loopEnd[index] = -1L
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        panel.addView(loopRow)
+        val tempoRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        tempoRow.addView(TextView(this@MainActivity).apply { text = "BPM"; textSize = 10f; setTextColor(accent) })
+        tempoRow.addView(EditText(this@MainActivity).apply {
+            setText(bpm[index].toInt().toString())
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setSingleLine(true)
+            setEms(3)
+            setOnFocusChangeListener { _, focused ->
+                if (!focused) bpm[index] = text.toString().toFloatOrNull()?.coerceIn(60f, 200f) ?: 120f
+            }
+        })
+        tempoRow.addView(djButton("SYNC", accent) {
+            val ratio = (bpm[1 - index] / bpm[index]).coerceIn(0.5f, 2f)
+            player.playbackParameters = PlaybackParameters(ratio)
+        })
+        tempoRow.addView(djButton("−4 BEAT", accent) {
+            player.seekTo((player.currentPosition - (240000f / bpm[index]).toLong()).coerceAtLeast(0L))
+        })
+        tempoRow.addView(djButton("+4 BEAT", accent) {
+            player.seekTo(player.currentPosition + (240000f / bpm[index]).toLong())
+        })
+        panel.addView(tempoRow)
         return panel
     }
 
@@ -261,6 +318,7 @@ class MainActivity : AppCompatActivity() {
                 val title = p.currentMediaItem?.mediaMetadata?.title
                 if (title != null) track.text = title.toString()
             }
+            if (loopActive[i] && loopEnd[i] > loopStart[i] && p.currentPosition >= loopEnd[i]) p.seekTo(loopStart[i])
             if (time != null) time.text = clock(p.currentPosition) + " / " + clock(p.duration)
             if (seek != null && p.duration > 0 && !seek.isPressed) {
                 seek.progress = (p.currentPosition * 1000 / p.duration).toInt().coerceIn(0, 1000)
