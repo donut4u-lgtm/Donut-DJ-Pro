@@ -291,6 +291,55 @@ class MainActivity : AppCompatActivity() {
         deckB.volume = (sin(x * Math.PI / 2.0).toFloat() * m * gb).coerceIn(0f, 1f)
     }
 
+    private fun attachAudioEffects(index: Int, sessionId: Int) {
+        try {
+            eq[index]?.release()
+            bass[index]?.release()
+            reverb[index]?.release()
+            eq[index] = Equalizer(0, sessionId).apply { enabled = true }
+            bass[index] = BassBoost(0, sessionId).apply { enabled = false }
+            reverb[index] = PresetReverb(0, sessionId).apply { preset = PresetReverb.PRESET_SMALLROOM; enabled = false }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Audio effects unavailable", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun setEqBand(index: Int, bandIndex: Int, value: Int) {
+        val effect = eq[index] ?: return
+        try {
+            if (effect.numberOfBands < 1) return
+            val targetHz = when (bandIndex) { 0 -> 120; 1 -> 1000; else -> 8000 }
+            var chosen: Short = 0
+            var best = Int.MAX_VALUE
+            for (band in 0 until effect.numberOfBands) {
+                val centerHz = effect.getCenterFreq(band.toShort()) / 1000
+                val distance = kotlin.math.abs(centerHz - targetHz)
+                if (distance < best) { best = distance; chosen = band.toShort() }
+            }
+            val range = effect.bandLevelRange
+            effect.setBandLevel(chosen, (value * 12).coerceIn(range[0].toInt(), range[1].toInt()).toShort())
+        } catch (_: Exception) {}
+    }
+
+    private fun toggleBass(index: Int) {
+        try {
+            val fx = bass[index] ?: return
+            fx.setStrength(if (fx.enabled) 0 else 850)
+            fx.enabled = !fx.enabled
+        } catch (_: Exception) {
+            Toast.makeText(this, "Bass boost unavailable", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun toggleReverb(index: Int) {
+        try {
+            val fx = reverb[index] ?: return
+            fx.enabled = !fx.enabled
+        } catch (_: Exception) {
+            Toast.makeText(this, "Reverb unavailable", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun player(index: Int) = if (index == 0) deckA else deckB
     private fun sectionTitle(value: String) = TextView(this).apply {
         text = value
