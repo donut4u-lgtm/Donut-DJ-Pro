@@ -276,6 +276,18 @@ class MainActivity : AppCompatActivity() {
             player.seekTo(player.currentPosition + (240000f / bpm[index]).toLong())
         })
         panel.addView(tempoRow)
+        panel.addView(TextView(this).apply { text = "PITCH / TEMPO"; textSize = 9f; setTextColor(accent); gravity = Gravity.CENTER })
+        panel.addView(SeekBar(this).apply {
+            max = 200
+            progress = 100
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    player.playbackParameters = PlaybackParameters(0.8f + value / 250f)
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        })
         return panel
     }
 
