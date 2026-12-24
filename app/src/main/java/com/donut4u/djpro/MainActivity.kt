@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 5, 0, 12)
         })
         if (mixerMode) buildMixerView() else buildTurntableView()
+        addSamplerSection()
         root.addView(sectionTitle("MASTER OUTPUT"))
         master = SeekBar(this).apply {
             max = 100
@@ -271,6 +272,11 @@ class MainActivity : AppCompatActivity() {
         val p = player(index)
         p.setMediaItem(MediaItem.fromUri(uri))
         p.prepare()
+        p.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == androidx.media3.common.Player.STATE_READY) attachAudioEffects(index, p.audioSessionId)
+            }
+        })
         root.findViewWithTag<TextView>("track_" + index)?.text = uri.lastPathSegment ?: "Track loaded"
         Toast.makeText(this, "Track loaded on Deck " + if (index == 0) "A" else "B", Toast.LENGTH_SHORT).show()
     }
@@ -337,6 +343,39 @@ class MainActivity : AppCompatActivity() {
             fx.enabled = !fx.enabled
         } catch (_: Exception) {
             Toast.makeText(this, "Reverb unavailable", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun addSamplerSection() {
+        root.addView(sectionTitle("4-PAD SAMPLER"))
+        for (rowIndex in 0..1) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (column in 0..1) {
+                val padIndex = rowIndex * 2 + column
+                val accent = if (padIndex % 2 == 0) Color.rgb(0, 220, 255) else Color.rgb(255, 75, 180)
+                val pad = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                    setBackgroundColor(Color.rgb(22, 30, 44))
+                }
+                pad.addView(djButton("LOAD PAD " + (padIndex + 1), accent) {
+                    sampleTarget = padIndex
+                    samplePicker.launch(arrayOf("audio/*"))
+                })
+                pad.addView(djButton("PLAY PAD " + (padIndex + 1), accent) {
+                    val sample = samplePlayers[padIndex]
+                    if (sample != null && sample.mediaItemCount > 0) {
+                        sample.seekTo(0)
+                        sample.play()
+                    } else {
+                        Toast.makeText(this, "Load a sample first", Toast.LENGTH_SHORT).show()
+                    }
+                })
+                row.addView(pad, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (column == 0) rightMargin = dp(4) else leftMargin = dp(4)
+                })
+            }
+            root.addView(row)
         }
     }
 
@@ -485,6 +524,10 @@ class MainActivity : AppCompatActivity() {
         handler.removeCallbacks(progressTick)
         deckA.release()
         deckB.release()
+        samplePlayers.forEach { it?.release() }
+        eq.forEach { try { it?.release() } catch (_: Exception) {} }
+        bass.forEach { try { it?.release() } catch (_: Exception) {} }
+        reverb.forEach { try { it?.release() } catch (_: Exception) {} }
         super.onDestroy()
     }
 }
