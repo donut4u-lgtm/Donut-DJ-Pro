@@ -315,7 +315,7 @@ class MainActivity : AppCompatActivity() {
 
             paint.style = Paint.Style.FILL
             paint.color = Color.rgb(2, 4, 8)
-            canvas.drawCircle(cx, cy, radius + dp(5), paint)
+            canvas.drawCircle(cx, cy, radius + dp(5f), paint)
             paint.color = Color.rgb(26, 33, 44)
             canvas.drawCircle(cx, cy, radius, paint)
             paint.color = Color.rgb(5, 7, 11)
