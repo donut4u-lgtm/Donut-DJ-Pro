@@ -141,7 +141,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(accent)
         })
         if (showPlatter) {
-            panel.addView(VinylView(this, accent), LinearLayout.LayoutParams(-1, dp(172)))
+            panel.addView(VinylView(this, accent, player), LinearLayout.LayoutParams(-1, dp(172)))
         } else {
             panel.addView(TextView(this).apply {
                 text = if (index == 0) "A" else "B"
@@ -281,36 +281,123 @@ class MainActivity : AppCompatActivity() {
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    private class VinylView(context: android.content.Context, private val accent: Int) : View(context) {
+    private class VinylView(
+        context: android.content.Context,
+        private val accent: Int,
+        private val player: ExoPlayer
+    ) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var rotation = 0f
+        private var lastFrame = 0L
+        private var downX = 0f
+        private var startPosition = 0L
+        private var wasPlaying = false
+        private var scratching = false
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val size = minOf(width, height).toFloat()
             val cx = width / 2f
             val cy = height / 2f
-            val radius = size * 0.46f
+            val radius = size * 0.455f
+            val now = System.currentTimeMillis()
+            if (lastFrame == 0L) lastFrame = now
+            val elapsed = (now - lastFrame).coerceAtMost(50L)
+            lastFrame = now
+            if (player.isPlaying && !scratching) rotation = (rotation + elapsed * 0.24f) % 360f
+
             paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(3, 5, 9)
+            paint.color = Color.rgb(2, 4, 8)
+            canvas.drawCircle(cx, cy, radius + dp(5), paint)
+            paint.color = Color.rgb(26, 33, 44)
             canvas.drawCircle(cx, cy, radius, paint)
+            paint.color = Color.rgb(5, 7, 11)
+            canvas.drawCircle(cx, cy, radius * 0.96f, paint)
+
+            canvas.save()
+            canvas.rotate(rotation, cx, cy)
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = resources.displayMetrics.density
-            for (r in floatArrayOf(0.78f, 0.84f, 0.90f, 0.96f)) {
-                paint.color = Color.rgb(48, 58, 72)
-                canvas.drawCircle(cx, cy, radius * r, paint)
+            for (i in 0..23) {
+                val r = radius * (0.43f + i * 0.022f)
+                paint.strokeWidth = if (i % 4 == 0) dp(1.3f) else dp(0.55f)
+                paint.color = if (i % 3 == 0) Color.rgb(76, 85, 99) else Color.rgb(35, 43, 55)
+                canvas.drawCircle(cx, cy, r, paint)
             }
             paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(17, 22, 31)
+            canvas.drawCircle(cx, cy, radius * 0.39f, paint)
             paint.color = accent
-            canvas.drawCircle(cx, cy, radius * 0.34f, paint)
+            canvas.drawCircle(cx, cy, radius * 0.30f, paint)
             paint.color = Color.rgb(12, 16, 24)
-            canvas.drawCircle(cx, cy, radius * 0.12f, paint)
+            canvas.drawCircle(cx, cy, radius * 0.235f, paint)
             paint.color = Color.WHITE
-            canvas.drawCircle(cx, cy, radius * 0.035f, paint)
-            paint.color = accent
-            paint.strokeWidth = 3f * resources.displayMetrics.density
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = radius * 0.075f
+            paint.typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+            canvas.drawText("DONUT", cx, cy - radius * 0.045f, paint)
+            paint.textSize = radius * 0.045f
+            canvas.drawText("DJ PRO • 33 RPM", cx, cy + radius * 0.075f, paint)
+            paint.color = Color.LTGRAY
+            canvas.drawCircle(cx, cy, radius * 0.045f, paint)
+            canvas.restore()
+
+            // Tonearm, pivot and illuminated platter position marker.
             paint.style = Paint.Style.STROKE
-            val arm = RectF(cx + radius * 0.45f, cy - radius * 0.95f, cx + radius * 0.88f, cy - radius * 0.52f)
-            canvas.drawArc(arm, 0f, 90f, false, paint)
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = dp(5f)
+            paint.color = Color.rgb(155, 166, 181)
+            val arm = android.graphics.Path().apply {
+                moveTo(cx + radius * 0.83f, cy - radius * 0.83f)
+                lineTo(cx + radius * 0.69f, cy - radius * 0.48f)
+                lineTo(cx + radius * 0.52f, cy - radius * 0.20f)
+            }
+            canvas.drawPath(arm, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = accent
+            canvas.drawCircle(cx + radius * 0.83f, cy - radius * 0.83f, dp(7f), paint)
+            paint.color = Color.WHITE
+            canvas.drawCircle(cx + radius * 0.52f, cy - radius * 0.20f, dp(3f), paint)
+
+            if (player.isPlaying && !scratching) postInvalidateDelayed(33)
         }
+
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    startPosition = player.currentPosition
+                    wasPlaying = player.isPlaying
+                    scratching = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val duration = player.duration
+                    if (duration > 0 && duration != androidx.media3.common.C.TIME_UNSET) {
+                        val delta = event.x - downX
+                        val movement = (delta / width.coerceAtLeast(1)) * duration * 1.8
+                        player.seekTo((startPosition + movement.toLong()).coerceIn(0L, duration))
+                    }
+                    return true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    scratching = false
+                    if (wasPlaying) player.play()
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    invalidate()
+                    performClick()
+                    return true
+                }
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+
+        private fun dp(value: Float) = value * resources.displayMetrics.density
     }
 
     override fun onDestroy() {
