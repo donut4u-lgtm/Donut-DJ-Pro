@@ -4,6 +4,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.media.audiofx.Equalizer
+import android.media.audiofx.BassBoost
+import android.media.audiofx.PresetReverb
+import androidx.media3.common.PlaybackParameters
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -28,6 +32,24 @@ class MainActivity : AppCompatActivity() {
     private var mixerMode = false
     private var gainA: SeekBar? = null
     private var gainB: SeekBar? = null
+    private val cueA = LongArray(3)
+    private val cueB = LongArray(3)
+    private val loopStart = longArrayOf(-1L, -1L)
+    private val loopEnd = longArrayOf(-1L, -1L)
+    private val loopActive = booleanArrayOf(false, false)
+    private val bpm = floatArrayOf(120f, 120f)
+    private val eq = arrayOfNulls<Equalizer>(2)
+    private val bass = arrayOfNulls<BassBoost>(2)
+    private val reverb = arrayOfNulls<PresetReverb>(2)
+    private val samplePlayers = arrayOfNulls<ExoPlayer>(4)
+    private var sampleTarget = 0
+    private val samplePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let {
+            try { contentResolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            samplePlayers[sampleTarget]?.setMediaItem(MediaItem.fromUri(it))
+            samplePlayers[sampleTarget]?.prepare()
+        }
+    }
     private val handler = Handler(Looper.getMainLooper())
     private val pickA = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(0, uri) } }
     private val pickB = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(1, uri) } }
@@ -36,6 +58,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         deckA = ExoPlayer.Builder(this).build()
         deckB = ExoPlayer.Builder(this).build()
+        for (i in samplePlayers.indices) samplePlayers[i] = ExoPlayer.Builder(this).build()
         buildScreen()
         handler.post(progressTick)
     }
@@ -203,25 +226,27 @@ class MainActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(8, 8, 8, 8)
-            addView(TextView(this@MainActivity).apply {
-                text = "CHANNEL " + label
-                setTextColor(accent)
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "CHANNEL LEVEL"
-                textSize = 10f
-                setTextColor(Color.LTGRAY)
-            })
-            val level = SeekBar(this@MainActivity).apply {
-                max = 100
-                progress = 100
-                setOnSeekBarChangeListener(volumeListener)
-            }
+            setPadding(dp(7), dp(8), dp(7), dp(8))
+            setBackgroundColor(Color.rgb(20, 27, 39))
+            addView(TextView(this@MainActivity).apply { text = "CHANNEL " + label; setTextColor(accent); typeface = android.graphics.Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER })
+            addView(TextView(this@MainActivity).apply { text = "CHANNEL GAIN"; textSize = 9f; setTextColor(Color.LTGRAY) })
+            val level = SeekBar(this@MainActivity).apply { max = 100; progress = 100; setOnSeekBarChangeListener(volumeListener) }
             if (index == 0) gainA = level else gainB = level
             addView(level)
+            addView(TextView(this@MainActivity).apply { text = "3-BAND EQUALIZER"; textSize = 10f; typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(accent) })
+            listOf("LOW", "MID", "HIGH").forEachIndexed { bandIndex, name ->
+                addView(TextView(this@MainActivity).apply { text = name; textSize = 9f; setTextColor(Color.LTGRAY) })
+                addView(SeekBar(this@MainActivity).apply {
+                    max = 200; progress = 100
+                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) { setEqBand(index, bandIndex, value - 100) }
+                        override fun onStartTrackingTouch(bar: SeekBar?) {}
+                        override fun onStopTrackingTouch(bar: SeekBar?) {}
+                    })
+                })
+            }
+            addView(djButton("BASS BOOST", accent) { toggleBass(index) })
+            addView(djButton("REVERB", accent) { toggleReverb(index) })
         }
     }
 
