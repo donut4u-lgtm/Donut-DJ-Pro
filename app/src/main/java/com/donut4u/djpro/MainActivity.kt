@@ -26,6 +26,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var crossfader: SeekBar
     private lateinit var master: SeekBar
     private var mixerMode = false
+    private var gainA: SeekBar? = null
+    private var gainB: SeekBar? = null
     private val handler = Handler(Looper.getMainLooper())
     private val pickA = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(0, uri) } }
     private val pickB = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(1, uri) } }
@@ -201,20 +203,19 @@ class MainActivity : AppCompatActivity() {
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
             })
-            addView(TextView(this@MainActivity).apply { text = "LOW"; textSize = 10f; setTextColor(Color.LTGRAY) })
-            addView(eqSlider())
-            addView(TextView(this@MainActivity).apply { text = "MID"; textSize = 10f; setTextColor(Color.LTGRAY) })
-            addView(eqSlider())
-            addView(TextView(this@MainActivity).apply { text = "HIGH"; textSize = 10f; setTextColor(Color.LTGRAY) })
-            addView(eqSlider())
+            addView(TextView(this@MainActivity).apply {
+                text = "CHANNEL LEVEL"
+                textSize = 10f
+                setTextColor(Color.LTGRAY)
+            })
+            val level = SeekBar(this@MainActivity).apply {
+                max = 100
+                progress = 100
+                setOnSeekBarChangeListener(volumeListener)
+            }
+            if (index == 0) gainA = level else gainB = level
+            addView(level)
         }
-    }
-
-    private fun eqSlider() = SeekBar(this).apply {
-        max = 100
-        progress = 50
-        isEnabled = false
-        contentDescription = "EQ control not yet connected"
     }
 
     private fun refreshTrackStatus() {
@@ -252,8 +253,10 @@ class MainActivity : AppCompatActivity() {
         if (!::crossfader.isInitialized || !::master.isInitialized) return
         val x = crossfader.progress / 100.0
         val m = master.progress / 100f
-        deckA.volume = (cos(x * Math.PI / 2.0).toFloat() * m).coerceIn(0f, 1f)
-        deckB.volume = (sin(x * Math.PI / 2.0).toFloat() * m).coerceIn(0f, 1f)
+        val ga = (gainA?.progress ?: 100) / 100f
+        val gb = (gainB?.progress ?: 100) / 100f
+        deckA.volume = (cos(x * Math.PI / 2.0).toFloat() * m * ga).coerceIn(0f, 1f)
+        deckB.volume = (sin(x * Math.PI / 2.0).toFloat() * m * gb).coerceIn(0f, 1f)
     }
 
     private fun player(index: Int) = if (index == 0) deckA else deckB
@@ -290,7 +293,7 @@ class MainActivity : AppCompatActivity() {
             paint.color = Color.rgb(3, 5, 9)
             canvas.drawCircle(cx, cy, radius, paint)
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1).toFloat()
+            paint.strokeWidth = resources.displayMetrics.density
             for (r in floatArrayOf(0.78f, 0.84f, 0.90f, 0.96f)) {
                 paint.color = Color.rgb(48, 58, 72)
                 canvas.drawCircle(cx, cy, radius * r, paint)
@@ -303,7 +306,7 @@ class MainActivity : AppCompatActivity() {
             paint.color = Color.WHITE
             canvas.drawCircle(cx, cy, radius * 0.035f, paint)
             paint.color = accent
-            paint.strokeWidth = dp(3).toFloat()
+            paint.strokeWidth = 3f * resources.displayMetrics.density
             paint.style = Paint.Style.STROKE
             val arm = RectF(cx + radius * 0.45f, cy - radius * 0.95f, cx + radius * 0.88f, cy - radius * 0.52f)
             canvas.drawArc(arm, 0f, 90f, false, paint)
