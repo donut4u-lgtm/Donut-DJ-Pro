@@ -77,6 +77,7 @@ class MixRecordingService : Service() {
             projection = manager.getMediaProjection(resultCode, resultData)
             val config = AudioPlaybackCaptureConfiguration.Builder(projection!!)
                 .addMatchingUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .addMatchingUid(android.os.Process.myUid())
                 .build()
             val format = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
