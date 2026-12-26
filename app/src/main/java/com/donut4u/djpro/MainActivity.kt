@@ -146,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         deckA = ExoPlayer.Builder(this).build()
         deckB = ExoPlayer.Builder(this).build()
+        restoreDeckFxMemory()
         val samplerMemory = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
         for (i in samplePlayers.indices) {
             samplePlayers[i] = ExoPlayer.Builder(this).build().apply { volume = 0.85f }
@@ -941,14 +942,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun deckFxPreferences() =
+        getSharedPreferences("donut_dj_deck_fx", MODE_PRIVATE)
+
+    private fun restoreDeckFxMemory() {
+        val prefs = deckFxPreferences()
+        for (deck in 0..1) {
+            for (band in 0..2) {
+                eqGain[deck][band] = prefs.getInt("d" + deck + "_eq_" + band, 0).coerceIn(-100, 100)
+                eqKilled[deck][band] = prefs.getBoolean("d" + deck + "_kill_" + band, false)
+            }
+            filterSweep[deck] = prefs.getInt("d" + deck + "_filter", 0).coerceIn(-100, 100)
+            bassEnabled[deck] = prefs.getBoolean("d" + deck + "_bass", false)
+            reverbEnabled[deck] = prefs.getBoolean("d" + deck + "_reverb", false)
+            virtualizerEnabled[deck] = prefs.getBoolean("d" + deck + "_wide", false)
+            reverbPresetIndex[deck] = prefs.getInt("d" + deck + "_reverb_preset", -1).coerceIn(-1, 5)
+        }
+    }
+
+    private fun saveDeckFxMemory(deck: Int) {
+        val editor = deckFxPreferences().edit()
+        for (band in 0..2) {
+            editor.putInt("d" + deck + "_eq_" + band, eqGain[deck][band])
+            editor.putBoolean("d" + deck + "_kill_" + band, eqKilled[deck][band])
+        }
+        editor.putInt("d" + deck + "_filter", filterSweep[deck])
+            .putBoolean("d" + deck + "_bass", bassEnabled[deck])
+            .putBoolean("d" + deck + "_reverb", reverbEnabled[deck])
+            .putBoolean("d" + deck + "_wide", virtualizerEnabled[deck])
+            .putInt("d" + deck + "_reverb_preset", reverbPresetIndex[deck])
+            .apply()
+    }
+
     private fun setEqBand(index: Int, bandIndex: Int, value: Int) {
         eqGain[index][bandIndex] = value.coerceIn(-100, 100)
         applyEffectiveEqBand(index, bandIndex)
+        saveDeckFxMemory(index)
     }
 
     private fun setFilterSweep(index: Int, value: Int) {
         filterSweep[index] = value.coerceIn(-100, 100)
         for (band in 0..2) applyEffectiveEqBand(index, band)
+        saveDeckFxMemory(index)
     }
 
     private fun applyEffectiveEqBand(index: Int, bandIndex: Int) {
@@ -1010,6 +1045,7 @@ class MainActivity : AppCompatActivity() {
             fx.setStrength(if (bassEnabled[index]) 850 else 0)
             fx.enabled = bassEnabled[index]
             scratchDecks[index].setBassEnabled(bassEnabled[index])
+            saveDeckFxMemory(index)
         } catch (_: Exception) {
             Toast.makeText(this, "Bass boost unavailable", Toast.LENGTH_SHORT).show()
         }
@@ -1021,6 +1057,7 @@ class MainActivity : AppCompatActivity() {
             val fx = reverb[index] ?: return
             fx.enabled = reverbEnabled[index]
             scratchDecks[index].setReverb(fx.preset, reverbEnabled[index])
+            saveDeckFxMemory(index)
         } catch (_: Exception) {
             Toast.makeText(this, "Reverb unavailable", Toast.LENGTH_SHORT).show()
         }
@@ -1042,6 +1079,7 @@ class MainActivity : AppCompatActivity() {
             reverbEnabled[index] = true
             fx.enabled = true
             scratchDecks[index].setReverb(fx.preset, true)
+            saveDeckFxMemory(index)
             val names = arrayOf("SMALL ROOM", "MEDIUM ROOM", "LARGE ROOM", "MEDIUM HALL", "LARGE HALL", "PLATE")
             Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
                 " reverb: " + names[reverbPresetIndex[index]], Toast.LENGTH_SHORT).show()
@@ -1061,6 +1099,7 @@ class MainActivity : AppCompatActivity() {
             fx.setStrength(if (virtualizerEnabled[index]) 650 else 0)
             fx.enabled = virtualizerEnabled[index]
             scratchDecks[index].setVirtualizerEnabled(virtualizerEnabled[index])
+            saveDeckFxMemory(index)
         } catch (_: Exception) {
             Toast.makeText(this, "Stereo widening unavailable", Toast.LENGTH_SHORT).show()
         }
