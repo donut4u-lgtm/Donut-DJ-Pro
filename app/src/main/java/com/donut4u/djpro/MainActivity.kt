@@ -705,6 +705,7 @@ class MainActivity : AppCompatActivity() {
             reverb[index]?.release()
             virtualizer[index]?.release()
             eq[index] = Equalizer(0, sessionId).apply { enabled = true }
+            for (band in 0..2) applyEffectiveEqBand(index, band)
             bass[index] = BassBoost(0, sessionId).apply { enabled = false }
             reverb[index] = PresetReverb(0, sessionId).apply { preset = PresetReverb.PRESET_SMALLROOM; enabled = false }
             virtualizer[index] = Virtualizer(0, sessionId).apply { enabled = false }
