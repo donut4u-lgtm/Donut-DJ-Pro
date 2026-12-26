@@ -27,6 +27,7 @@ internal class ScratchAudioDeck {
     @Volatile private var audio: ScratchAudioData? = null
     @Volatile private var cursorFrames = 0.0
     @Volatile private var rate = 0f
+    @Volatile private var volume = 1f
     @Volatile private var lastRateUpdate = 0L
     @Volatile private var running = false
     @Volatile private var outputTrack: AudioTrack? = null
@@ -38,6 +39,10 @@ internal class ScratchAudioDeck {
     }
 
     fun isReady(): Boolean = audio != null
+
+    fun setVolume(value: Float) {
+        volume = value.coerceIn(0f, 1f)
+    }
 
     fun startScratch(positionMs: Long): Boolean {
         val data = audio ?: return false
@@ -94,6 +99,7 @@ internal class ScratchAudioDeck {
             while (running) {
                 val currentTrack = outputTrack ?: break
                 val currentRate = if (SystemClock.elapsedRealtime() - lastRateUpdate > 90L) 0f else rate
+                val currentVolume = volume
                 for (frame in 0 until 256) {
                     val position = cursorFrames
                     if (currentRate == 0f || position < 0.0 || position >= frames - 1) {
@@ -108,8 +114,8 @@ internal class ScratchAudioDeck {
                         val right0 = data.pcm[index * 2 + 1].toFloat()
                         val left1 = data.pcm[(index + 1) * 2].toFloat()
                         val right1 = data.pcm[(index + 1) * 2 + 1].toFloat()
-                        buffer[frame * 2] = (left0 + (left1 - left0) * fraction).toInt().coerceIn(-32768, 32767).toShort()
-                        buffer[frame * 2 + 1] = (right0 + (right1 - right0) * fraction).toInt().coerceIn(-32768, 32767).toShort()
+                        buffer[frame * 2] = ((left0 + (left1 - left0) * fraction) * currentVolume).toInt().coerceIn(-32768, 32767).toShort()
+                        buffer[frame * 2 + 1] = ((right0 + (right1 - right0) * fraction) * currentVolume).toInt().coerceIn(-32768, 32767).toShort()
                         cursorFrames = position + currentRate
                     }
                 }
