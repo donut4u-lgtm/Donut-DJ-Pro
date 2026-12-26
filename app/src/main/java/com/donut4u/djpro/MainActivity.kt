@@ -1039,7 +1039,7 @@ class MainActivity : AppCompatActivity() {
         val labels = tracks.map { it.title + "  —  " + it.artist }
         val search = EditText(this).apply {
             hint = "Search title or artist…"
-            singleLine = true
+            setSingleLine(true)
             textSize = 15f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.rgb(145, 160, 181))
