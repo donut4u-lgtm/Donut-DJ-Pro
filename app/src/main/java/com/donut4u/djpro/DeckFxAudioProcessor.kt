@@ -21,6 +21,7 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
     private var echoLine = FloatArray(0)
     private var flangeLine = FloatArray(0)
     private var writeFrame = 0
+    private var flangeWriteFrame = 0
     private var lfoPhase = 0.0
 
     fun setEchoEnabled(enabled: Boolean) { echoEnabled = enabled }
@@ -38,6 +39,7 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
         echoLine = FloatArray(delayFrames * channels)
         flangeLine = FloatArray((sampleRate * 0.025f).toInt().coerceAtLeast(2) * channels)
         writeFrame = 0
+        flangeWriteFrame = 0
         lfoPhase = 0.0
         return inputAudioFormat
     }
@@ -57,7 +59,7 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
             val flangeDelay = (sampleRate * (0.004 + modulation * 0.006)).coerceIn(1.0, (flangeFrames - 2).toDouble())
             val flangeWhole = flangeDelay.toInt()
             val flangeFraction = (flangeDelay - flangeWhole).toFloat()
-            val flangeReadFrame = (writeFrame - flangeWhole + flangeFrames) % flangeFrames
+            val flangeReadFrame = (flangeWriteFrame - flangeWhole + flangeFrames) % flangeFrames
             val flangeNextFrame = (flangeReadFrame - 1 + flangeFrames) % flangeFrames
 
             repeat(channels) { channel ->
@@ -76,10 +78,11 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
                 val echoInput = dry + if (echoEnabled) delayedEcho * 0.28f else 0f
                 val flangeInput = dry + if (flangerEnabled) delayedFlange * 0.18f else 0f
                 echoLine[echoIndex] = echoInput.coerceIn(-1.5f, 1.5f)
-                flangeLine[writeFrame * channels + channel] = flangeInput.coerceIn(-1.5f, 1.5f)
+                flangeLine[flangeWriteFrame * channels + channel] = flangeInput.coerceIn(-1.5f, 1.5f)
                 output.putShort((wet.coerceIn(-1f, 0.99997f) * 32767f).toInt().toShort())
             }
             writeFrame = (writeFrame + 1) % delayFrames
+            flangeWriteFrame = (flangeWriteFrame + 1) % flangeFrames
             lfoPhase += lfoStep
             if (lfoPhase >= 2.0 * PI) lfoPhase -= 2.0 * PI
         }
@@ -90,6 +93,7 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
         echoLine.fill(0f)
         flangeLine.fill(0f)
         writeFrame = 0
+        flangeWriteFrame = 0
         lfoPhase = 0.0
     }
 
