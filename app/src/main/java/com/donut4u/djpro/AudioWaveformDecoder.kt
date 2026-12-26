@@ -14,6 +14,41 @@ import kotlin.math.max
  * This is an analysis pass only; playback remains owned by Media3.
  */
 internal object AudioWaveformDecoder {
+    fun estimateBpm(peaks: FloatArray, durationMs: Long): Float? {
+        if (peaks.size < 64 || durationMs <= 0L) return null
+        val stepMs = durationMs.toDouble() / peaks.size
+        val onset = FloatArray(peaks.size)
+        var mean = 0f
+        for (i in 1 until peaks.size) {
+            val rise = (peaks[i] - peaks[i - 1]).coerceAtLeast(0f)
+            onset[i] = rise
+            mean += rise
+        }
+        mean /= peaks.size
+        if (mean < 0.0001f) return null
+        for (i in onset.indices) onset[i] -= mean
+        var bestLag = 0
+        var bestScore = Double.NEGATIVE_INFINITY
+        val minLag = (60000.0 / 180.0 / stepMs).toInt().coerceAtLeast(1)
+        val maxLag = (60000.0 / 60.0 / stepMs).toInt().coerceAtMost(peaks.size / 2)
+        if (maxLag <= minLag) return null
+        for (lag in minLag..maxLag) {
+            var score = 0.0
+            var energy = 0.0
+            for (i in lag until onset.size) {
+                score += onset[i].toDouble() * onset[i - lag]
+                energy += onset[i].toDouble() * onset[i]
+            }
+            val normalized = if (energy > 0.0) score / energy else 0.0
+            if (normalized > bestScore) {
+                bestScore = normalized
+                bestLag = lag
+            }
+        }
+        if (bestLag == 0 || bestScore < 0.015) return null
+        return (60000.0 / (bestLag * stepMs)).toFloat().coerceIn(60f, 180f)
+    }
+
     fun decode(context: Context, uri: Uri): FloatArray {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
