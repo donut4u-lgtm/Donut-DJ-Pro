@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.media.MediaMetadataRetriever
 import android.media.audiofx.Equalizer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.PresetReverb
@@ -19,6 +20,7 @@ import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.exoplayer.ExoPlayer
 import java.util.Locale
 import kotlin.math.cos
@@ -433,7 +435,11 @@ class MainActivity : AppCompatActivity() {
             setEms(3)
             setPadding(dp(4), 0, dp(4), 0)
             setOnFocusChangeListener { _, focused ->
-                if (!focused) bpm[index] = text.toString().toFloatOrNull()?.coerceIn(60f, 200f) ?: 120f
+                if (!focused) {
+                    bpm[index] = text.toString().toFloatOrNull()?.coerceIn(60f, 200f) ?: 120f
+                    root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
+                        "33⅓ RPM     •     " + bpm[index].toInt() + " BPM"
+                }
             }
         }, LinearLayout.LayoutParams(0, dp(38), 1f))
         bpmRow.addView(djButton("TAP BPM", accent) { tapTempo(index) })
@@ -553,7 +559,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadTrack(index: Int, uri: Uri) {
         val p = player(index)
-        p.setMediaItem(MediaItem.fromUri(uri))
+        val metadata = MediaMetadataRetriever()
+        val title: String
+        val artist: String
+        try {
+            metadata.setDataSource(this, uri)
+            title = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                ?: uri.lastPathSegment ?: "Untitled track"
+            artist = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: "Unknown artist"
+        } catch (_: Exception) {
+            title = uri.lastPathSegment ?: "Untitled track"
+            artist = "Unknown artist"
+        } finally {
+            try { metadata.release() } catch (_: Exception) {}
+        }
+        val mediaMetadata = MediaMetadata.Builder().setTitle(title).setArtist(artist).build()
+        p.setMediaItem(MediaItem.Builder().setUri(uri).setMediaMetadata(mediaMetadata).build())
         p.prepare()
         val generation = ++waveformGeneration[index]
         root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(null, "ANALYZING AUDIO WAVEFORM…")
@@ -570,8 +591,9 @@ class MainActivity : AppCompatActivity() {
                 if (playbackState == androidx.media3.common.Player.STATE_READY) attachAudioEffects(index, p.audioSessionId)
             }
         })
-        root.findViewWithTag<TextView>("track_" + index)?.text = uri.lastPathSegment ?: "Track loaded"
-        Toast.makeText(this, "Track loaded on Deck " + if (index == 0) "A" else "B", Toast.LENGTH_SHORT).show()
+        root.findViewWithTag<TextView>("track_" + index)?.text = title
+        root.findViewWithTag<TextView>("overview_track_" + index)?.text = title + "  •  " + artist
+        Toast.makeText(this, "Loaded " + title + " on Deck " + (if (index == 0) "A" else "B"), Toast.LENGTH_SHORT).show()
     }
 
     private val volumeListener = object : SeekBar.OnSeekBarChangeListener {
