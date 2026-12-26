@@ -203,6 +203,7 @@ internal class ScratchAudioDeck {
         } catch (_: Exception) {
             running = false
             outputTrack = null
+            releaseScratchEffects()
             track.release()
             return false
         }
@@ -264,8 +265,15 @@ internal class ScratchAudioDeck {
                         cursorFrames = position + currentRate
                     }
                 }
-                val written = currentTrack.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING)
-                if (written < 0) break
+                val written = try {
+                    currentTrack.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING)
+                } catch (_: Exception) {
+                    -1
+                }
+                if (written < 0) {
+                    running = false
+                    break
+                }
             }
         }, "DonutScratchAudio").apply { priority = Thread.MAX_PRIORITY }
         renderThread?.start()
@@ -285,13 +293,15 @@ internal class ScratchAudioDeck {
         rate = 0f
         val track = outputTrack
         outputTrack = null
+        // Let the short blocking AudioTrack write finish before releasing its session/effects.
+        // Releasing the track first can race the render thread during rapid platter touches.
+        try { renderThread?.join(250L) } catch (_: Exception) {}
+        renderThread = null
         releaseScratchEffects()
         try { track?.pause() } catch (_: Exception) {}
         try { track?.flush() } catch (_: Exception) {}
         try { track?.stop() } catch (_: Exception) {}
         try { track?.release() } catch (_: Exception) {}
-        try { renderThread?.join(120L) } catch (_: Exception) {}
-        renderThread = null
         return position
     }
 
