@@ -5,6 +5,10 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.media.MediaMetadataRetriever
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import android.os.Build
 import android.media.audiofx.Equalizer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.PresetReverb
@@ -31,6 +35,24 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 class MainActivity : AppCompatActivity() {
+    private var recording = false
+    private val mixCaptureLauncher = registerForActivityResult(StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK && result.data != null) {
+            val serviceIntent = Intent(this, MixRecordingService::class.java).apply {
+                action = MixRecordingService.ACTION_START
+                putExtra(MixRecordingService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(MixRecordingService.EXTRA_RESULT_DATA, result.data)
+            }
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
+            recording = true
+            mixRecordButton?.text = "■  STOP & EXPORT WAV"
+            Toast.makeText(this, "Mix recording started", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Recording permission was not granted", Toast.LENGTH_LONG).show()
+        }
+    }
+    private var mixRecordButton: Button? = null
+
     private lateinit var deckA: ExoPlayer
     private lateinit var deckB: ExoPlayer
     private val scratchDecks = Array(2) { ScratchAudioDeck() }
@@ -270,6 +292,28 @@ class MainActivity : AppCompatActivity() {
         mixer.addView(djButton("CENTER CROSSFADER", Color.WHITE) {
             crossfader.progress = 50
             applyVolumes()
+        })
+        mixRecordButton = djButton("●  RECORD MIX", Color.rgb(255, 91, 139)) {
+            if (Build.VERSION.SDK_INT < 29) {
+                Toast.makeText(this, "Mix recording requires Android 10 or newer", Toast.LENGTH_LONG).show()
+            } else if (!recording) {
+                val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                mixCaptureLauncher.launch(manager.createScreenCaptureIntent())
+            } else {
+                startService(Intent(this, MixRecordingService::class.java).apply {
+                    action = MixRecordingService.ACTION_STOP
+                })
+                recording = false
+                mixRecordButton?.text = "●  RECORD MIX"
+                Toast.makeText(this, "Saving WAV mix to Music/Donut DJ Pro…", Toast.LENGTH_LONG).show()
+            }
+        }
+        mixer.addView(mixRecordButton)
+        mixer.addView(TextView(this).apply {
+            text = "WAV MIX CAPTURE • ANDROID 10+"
+            textSize = 7f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(143, 158, 177))
         })
         return mixer
     }
