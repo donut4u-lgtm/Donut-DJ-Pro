@@ -15,6 +15,7 @@ import kotlin.math.sin
 class DeckFxAudioProcessor : BaseAudioProcessor() {
     @Volatile private var echoEnabled = false
     @Volatile private var flangerEnabled = false
+    @Volatile private var echoDelayMs = 250
     private var sampleRate = 0
     private var channels = 0
     private var delayFrames = 1
@@ -26,6 +27,7 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
 
     fun setEchoEnabled(enabled: Boolean) { echoEnabled = enabled }
     fun setFlangerEnabled(enabled: Boolean) { flangerEnabled = enabled }
+    fun setEchoDelayMs(milliseconds: Int) { echoDelayMs = milliseconds.coerceIn(50, 1800) }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT ||
@@ -35,7 +37,7 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
         }
         sampleRate = inputAudioFormat.sampleRate
         channels = inputAudioFormat.channelCount
-        delayFrames = (sampleRate * 0.30f).toInt().coerceAtLeast(2)
+        delayFrames = (sampleRate * 2.0f).toInt().coerceAtLeast(2)
         echoLine = FloatArray(delayFrames * channels)
         flangeLine = FloatArray((sampleRate * 0.025f).toInt().coerceAtLeast(2) * channels)
         writeFrame = 0
@@ -50,7 +52,7 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
         val output = replaceOutputBuffer(bytes)
         val frames = bytes / (2 * channels)
         val flangeFrames = (flangeLine.size / channels).coerceAtLeast(2)
-        val echoDelay = (sampleRate * 0.235f).toInt().coerceIn(1, delayFrames - 1)
+        val echoDelay = (sampleRate * echoDelayMs / 1000f).toInt().coerceIn(1, delayFrames - 1)
         val lfoStep = 2.0 * PI * 0.22 / sampleRate.toDouble()
 
         repeat(frames) {
