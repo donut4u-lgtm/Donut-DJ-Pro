@@ -493,12 +493,7 @@ class MainActivity : AppCompatActivity() {
         panel.addView(echoButton)
         val echoTimes = intArrayOf(125, 250, 500, 1000)
         lateinit var echoTimeButton: Button
-        fun echoTimeLabel(ms: Int): String = when (ms) {
-            125 -> "⅛ BEAT"
-            250 -> "¼ BEAT"
-            500 -> "½ BEAT"
-            else -> "1 BEAT"
-        }
+        fun echoTimeLabel(ms: Int): String = ms.toString() + " MS"
         echoTimeButton = djButton("ECHO TIME: " + echoTimeLabel(deckEchoDelayMs[index]), accent) {
             val current = echoTimes.indexOf(deckEchoDelayMs[index]).coerceAtLeast(0)
             deckEchoDelayMs[index] = echoTimes[(current + 1) % echoTimes.size]
