@@ -40,7 +40,8 @@ class MainActivity : AppCompatActivity() {
     private val loopEnd = longArrayOf(-1L, -1L)
     private val loopActive = booleanArrayOf(false, false)
     private val bpm = floatArrayOf(120f, 120f)
-    private val tapHistory = Array(2) { LongArray(4) }
+    private val lastTap = LongArray(2)
+    private val tapIntervals = Array(2) { LongArray(4) }
     private val tapCounts = IntArray(2)
     private val eqKilled = Array(2) { BooleanArray(3) }
     private val eq = arrayOfNulls<Equalizer>(2)
@@ -273,6 +274,7 @@ class MainActivity : AppCompatActivity() {
         })
         panel.addView(top)
         panel.addView(TextView(this).apply {
+            tag = "bpm_label_" + index
             text = "33⅓ RPM     •     " + bpm[index].toInt() + " BPM"
             textSize = 9f
             setTextColor(Color.rgb(154, 168, 187))
@@ -409,6 +411,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(accent)
         })
         bpmRow.addView(EditText(this).apply {
+            tag = "bpm_edit_" + index
             setText(bpm[index].toInt().toString())
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
             textSize = 11f
@@ -707,17 +710,25 @@ class MainActivity : AppCompatActivity() {
 
     private fun tapTempo(index: Int) {
         val now = android.os.SystemClock.elapsedRealtime()
-        val previous = tapHistory[index][tapCounts[index] % 4]
+        val previous = lastTap[index]
         if (previous > 0L) {
             val interval = now - previous
             if (interval in 300L..1500L) {
-                val valid = tapHistory[index].filter { it > 0L }.map { now - it }.filter { it in 300L..1500L }
-                val average = if (valid.isNotEmpty()) valid.average() else interval.toDouble()
+                tapIntervals[index][tapCounts[index] % 4] = interval
+                val valid = tapIntervals[index].filter { it > 0L }
+                val average = valid.average()
                 bpm[index] = (60000.0 / average).toFloat().coerceIn(60f, 200f)
-                Toast.makeText(this, "Deck " + if (index == 0) "A" else "B" + " tempo: " + bpm[index].toInt() + " BPM", Toast.LENGTH_SHORT).show()
+                root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(bpm[index].toInt().toString())
+                root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
+                    "33⅓ RPM     •     " + bpm[index].toInt() + " BPM"
+                Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
+                    " tempo: " + bpm[index].toInt() + " BPM", Toast.LENGTH_SHORT).show()
+            } else {
+                tapIntervals[index].fill(0L)
+                tapCounts[index] = 0
             }
         }
-        tapHistory[index][tapCounts[index] % 4] = now
+        lastTap[index] = now
         tapCounts[index]++
     }
 
