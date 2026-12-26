@@ -620,6 +620,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadTrack(index: Int, uri: Uri) {
         val p = player(index)
+        cuePosition[index] = 0L
+        (if (index == 0) cueA else cueB).fill(0L)
+        loopStart[index] = -1L
+        loopEnd[index] = -1L
+        loopActive[index] = false
+        p.playbackParameters = PlaybackParameters(1f)
+        bpm[index] = 120f
+        root.findViewWithTag<SeekBar>("pitch_seek_" + index)?.progress = 100
+        root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText("120")
+        root.findViewWithTag<TextView>("bpm_label_" + index)?.text = "33⅓ RPM     •     120 BPM"
         val metadata = MediaMetadataRetriever()
         var title = "Untitled track"
         var artist = "Unknown artist"
