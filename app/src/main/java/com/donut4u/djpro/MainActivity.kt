@@ -560,9 +560,20 @@ class MainActivity : AppCompatActivity() {
     }
     private fun djButton(value: String, accent: Int, action: () -> Unit) = Button(this).apply {
         text = value
-        textSize = 10f
+        textSize = 9f
+        letterSpacing = 0.04f
         isAllCaps = false
+        minHeight = dp(34)
+        minimumHeight = dp(34)
+        setPadding(dp(5), dp(3), dp(5), dp(3))
+        typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
         setTextColor(accent)
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(Color.rgb(27, 34, 46))
+            cornerRadius = dp(8).toFloat()
+            setStroke(dp(1), if (accent == Color.WHITE) Color.rgb(83, 99, 119) else accent)
+        }
+        stateListAnimator = null
         setOnClickListener { action() }
     }
     private fun clock(ms: Long): String {
