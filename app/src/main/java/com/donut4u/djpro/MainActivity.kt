@@ -33,8 +33,9 @@ class MainActivity : AppCompatActivity() {
     private var mixerMode = false
     private var gainA: SeekBar? = null
     private var gainB: SeekBar? = null
-    private val cueA = LongArray(3)
-    private val cueB = LongArray(3)
+    private val cueA = LongArray(8)
+    private val cueB = LongArray(8)
+    private var equalPowerCrossfade = true
     private val loopStart = longArrayOf(-1L, -1L)
     private val loopEnd = longArrayOf(-1L, -1L)
     private val loopActive = booleanArrayOf(false, false)
@@ -231,6 +232,15 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.rgb(0, 224, 190))
             gravity = Gravity.CENTER
         })
+        mixer.addView(djButton("CROSSFADER: EQUAL POWER", Color.rgb(190, 205, 225)) {
+            equalPowerCrossfade = !equalPowerCrossfade
+            (it as? Button)?.text = "CROSSFADER: " + if (equalPowerCrossfade) "EQUAL POWER" else "LINEAR"
+            applyVolumes()
+        })
+        mixer.addView(djButton("CENTER CROSSFADER", Color.WHITE) {
+            crossfader.progress = 50
+            applyVolumes()
+        })
         return mixer
     }
 
@@ -317,18 +327,27 @@ class MainActivity : AppCompatActivity() {
         transport.addView(djButton("STOP", accent) { player.pause(); player.seekTo(0) }, LinearLayout.LayoutParams(0, dp(42), 1f))
         panel.addView(transport)
         val cuePoints = if (index == 0) cueA else cueB
-        val cueRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (cue in 0..2) {
-            cueRow.addView(djButton("CUE " + (cue + 1), accent) {
-                if (cuePoints[cue] == 0L) {
-                    cuePoints[cue] = player.currentPosition.coerceAtLeast(1L)
-                    Toast.makeText(this@MainActivity, "Hot cue saved", Toast.LENGTH_SHORT).show()
-                } else {
-                    player.seekTo(cuePoints[cue]); player.play()
-                }
-            }, LinearLayout.LayoutParams(0, dp(36), 1f))
+        for (rowIndex in 0..1) {
+            val cueRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (column in 0..3) {
+                val cue = rowIndex * 4 + column
+                cueRow.addView(djButton("HOT CUE " + (cue + 1), accent) {
+                    if (cuePoints[cue] == 0L) {
+                        cuePoints[cue] = player.currentPosition.coerceAtLeast(1L)
+                        Toast.makeText(this@MainActivity, "Hot cue " + (cue + 1) + " saved", Toast.LENGTH_SHORT).show()
+                    } else {
+                        player.seekTo(cuePoints[cue]); player.play()
+                    }
+                }, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                    if (column > 0) leftMargin = dp(3)
+                })
+            }
+            panel.addView(cueRow)
         }
-        panel.addView(cueRow)
+        panel.addView(djButton("CLEAR HOT CUES", Color.rgb(190, 198, 210)) {
+            cuePoints.fill(0L)
+            Toast.makeText(this@MainActivity, "Deck cues cleared", Toast.LENGTH_SHORT).show()
+        })
         panel.addView(TextView(this).apply {
             text = "PITCH CONTROL"
             textSize = 8f
@@ -344,7 +363,7 @@ class MainActivity : AppCompatActivity() {
             thumbTintList = android.content.res.ColorStateList.valueOf(accent)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                    player.playbackParameters = PlaybackParameters(0.8f + value / 250f)
+                    player.playbackParameters = PlaybackParameters(0.5f + value / 200f)
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
                 override fun onStopTrackingTouch(bar: SeekBar?) {}
@@ -363,6 +382,20 @@ class MainActivity : AppCompatActivity() {
             }
         }, LinearLayout.LayoutParams(0, dp(34), 1f))
         panel.addView(loopRow)
+        val beatLoopRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(1, 2, 4, 8).forEach { beats ->
+            beatLoopRow.addView(djButton(beats.toString() + " BEAT", accent) {
+                setBeatLoop(index, beats)
+            }, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                if (beats != 1) leftMargin = dp(3)
+            })
+        }
+        panel.addView(beatLoopRow)
+        panel.addView(djButton("EXIT LOOP", Color.rgb(225, 175, 80)) {
+            loopActive[index] = false
+            loopStart[index] = -1L
+            loopEnd[index] = -1L
+        })
         val bpmRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         bpmRow.addView(TextView(this).apply {
             text = "BPM"
@@ -516,8 +549,17 @@ class MainActivity : AppCompatActivity() {
         val m = master.progress / 100f
         val ga = (gainA?.progress ?: 100) / 100f
         val gb = (gainB?.progress ?: 100) / 100f
-        deckA.volume = (cos(x * Math.PI / 2.0).toFloat() * m * ga).coerceIn(0f, 1f)
-        deckB.volume = (sin(x * Math.PI / 2.0).toFloat() * m * gb).coerceIn(0f, 1f)
+        val fadeA: Float
+        val fadeB: Float
+        if (equalPowerCrossfade) {
+            fadeA = cos(x * Math.PI / 2.0).toFloat()
+            fadeB = sin(x * Math.PI / 2.0).toFloat()
+        } else {
+            fadeA = (1.0 - x).toFloat()
+            fadeB = x.toFloat()
+        }
+        deckA.volume = (fadeA * m * ga).coerceIn(0f, 1f)
+        deckB.volume = (fadeB * m * gb).coerceIn(0f, 1f)
     }
 
     private fun attachAudioEffects(index: Int, sessionId: Int) {
@@ -631,6 +673,22 @@ class MainActivity : AppCompatActivity() {
             }
             root.addView(row)
         }
+    }
+
+    private fun setBeatLoop(index: Int, beats: Int) {
+        val p = player(index)
+        if (p.mediaItemCount == 0 || p.duration <= 0L || p.duration == androidx.media3.common.C.TIME_UNSET) {
+            Toast.makeText(this, "Load a track before setting a beat loop", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val beatMs = (60000.0 / bpm[index].coerceIn(60f, 200f)).toLong()
+        val start = p.currentPosition
+        val end = (start + beatMs * beats).coerceAtMost(p.duration)
+        if (end <= start) return
+        loopStart[index] = start
+        loopEnd[index] = end
+        loopActive[index] = true
+        Toast.makeText(this, beats.toString() + "-beat loop active", Toast.LENGTH_SHORT).show()
     }
 
     private fun player(index: Int) = if (index == 0) deckA else deckB
