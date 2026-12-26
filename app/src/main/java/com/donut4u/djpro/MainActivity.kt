@@ -31,10 +31,15 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
 
+@OptIn(UnstableApi::class)
 class MainActivity : AppCompatActivity() {
     private var recording = false
     private val recordAudioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -61,6 +66,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var deckA: ExoPlayer
     private lateinit var deckB: ExoPlayer
     private val scratchDecks = Array(2) { ScratchAudioDeck() }
+    private val deckFxProcessors = Array(2) { DeckFxAudioProcessor() }
+    private val deckEchoEnabled = BooleanArray(2)
+    private val deckFlangerEnabled = BooleanArray(2)
     private lateinit var root: LinearLayout
     private lateinit var crossfader: SeekBar
     private lateinit var master: SeekBar
@@ -144,9 +152,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        deckA = ExoPlayer.Builder(this).build()
-        deckB = ExoPlayer.Builder(this).build()
         restoreDeckFxMemory()
+        deckA = createDeckPlayer(0)
+        deckB = createDeckPlayer(1)
         val samplerMemory = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
         for (i in samplePlayers.indices) {
             samplePlayers[i] = ExoPlayer.Builder(this).build().apply { volume = 0.85f }
@@ -473,17 +481,23 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(5), 0, 0)
         })
         lateinit var echoButton: Button
-        echoButton = djButton("SCRATCH ECHO: OFF", accent) {
-            scratchEcho[index] = !scratchEcho[index]
-            scratchDecks[index].setEchoEnabled(scratchEcho[index])
-            echoButton.text = "SCRATCH ECHO: " + if (scratchEcho[index]) "ON" else "OFF"
+        echoButton = djButton("ECHO: " + if (deckEchoEnabled[index]) "ON" else "OFF", accent) {
+            deckEchoEnabled[index] = !deckEchoEnabled[index]
+            scratchEcho[index] = deckEchoEnabled[index]
+            deckFxProcessors[index].setEchoEnabled(deckEchoEnabled[index])
+            scratchDecks[index].setEchoEnabled(deckEchoEnabled[index])
+            saveDeckFxMemory(index)
+            echoButton.text = "ECHO: " + if (deckEchoEnabled[index]) "ON" else "OFF"
         }
         panel.addView(echoButton)
         lateinit var flangerButton: Button
-        flangerButton = djButton("SCRATCH FLANGER: OFF", accent) {
-            scratchFlanger[index] = !scratchFlanger[index]
-            scratchDecks[index].setFlangerEnabled(scratchFlanger[index])
-            flangerButton.text = "SCRATCH FLANGER: " + if (scratchFlanger[index]) "ON" else "OFF"
+        flangerButton = djButton("FLANGER: " + if (deckFlangerEnabled[index]) "ON" else "OFF", accent) {
+            deckFlangerEnabled[index] = !deckFlangerEnabled[index]
+            scratchFlanger[index] = deckFlangerEnabled[index]
+            deckFxProcessors[index].setFlangerEnabled(deckFlangerEnabled[index])
+            scratchDecks[index].setFlangerEnabled(deckFlangerEnabled[index])
+            saveDeckFxMemory(index)
+            flangerButton.text = "FLANGER: " + if (deckFlangerEnabled[index]) "ON" else "OFF"
         }
         panel.addView(flangerButton)
         val cuePoints = if (index == 0) cueA else cueB
@@ -942,6 +956,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @OptIn(UnstableApi::class)
+    private fun createDeckPlayer(index: Int): ExoPlayer {
+        val processor = deckFxProcessors[index]
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParams: Boolean
+            ): androidx.media3.exoplayer.audio.AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf<AudioProcessor>(processor))
+                    .build()
+            }
+        }
+        return ExoPlayer.Builder(this, renderersFactory).build()
+    }
+
     private fun deckFxPreferences() =
         getSharedPreferences("donut_dj_deck_fx", MODE_PRIVATE)
 
@@ -957,6 +988,14 @@ class MainActivity : AppCompatActivity() {
             reverbEnabled[deck] = prefs.getBoolean("d" + deck + "_reverb", false)
             virtualizerEnabled[deck] = prefs.getBoolean("d" + deck + "_wide", false)
             reverbPresetIndex[deck] = prefs.getInt("d" + deck + "_reverb_preset", -1).coerceIn(-1, 5)
+            deckEchoEnabled[deck] = prefs.getBoolean("d" + deck + "_echo", false)
+            deckFlangerEnabled[deck] = prefs.getBoolean("d" + deck + "_flanger", false)
+            deckFxProcessors[deck].setEchoEnabled(deckEchoEnabled[deck])
+            deckFxProcessors[deck].setFlangerEnabled(deckFlangerEnabled[deck])
+            scratchEcho[deck] = deckEchoEnabled[deck]
+            scratchFlanger[deck] = deckFlangerEnabled[deck]
+            scratchDecks[deck].setEchoEnabled(deckEchoEnabled[deck])
+            scratchDecks[deck].setFlangerEnabled(deckFlangerEnabled[deck])
         }
     }
 
@@ -971,6 +1010,8 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("d" + deck + "_reverb", reverbEnabled[deck])
             .putBoolean("d" + deck + "_wide", virtualizerEnabled[deck])
             .putInt("d" + deck + "_reverb_preset", reverbPresetIndex[deck])
+            .putBoolean("d" + deck + "_echo", deckEchoEnabled[deck])
+            .putBoolean("d" + deck + "_flanger", deckFlangerEnabled[deck])
             .apply()
     }
 
