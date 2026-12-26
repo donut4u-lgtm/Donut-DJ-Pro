@@ -154,6 +154,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         restoreDeckFxMemory()
+        restoreMixerMemory()
         deckA = createDeckPlayer(0)
         deckB = createDeckPlayer(1)
         val samplerMemory = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
@@ -320,7 +321,7 @@ class MainActivity : AppCompatActivity() {
         })
         master = SeekBar(this).apply {
             max = 100
-            progress = 85
+            progress = getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE).getInt("master", 85).coerceIn(0, 100)
             setOnSeekBarChangeListener(volumeListener)
         }
         mixer.addView(master, LinearLayout.LayoutParams(-1, dp(34)))
@@ -334,7 +335,7 @@ class MainActivity : AppCompatActivity() {
         })
         crossfader = SeekBar(this).apply {
             max = 100
-            progress = 50
+            progress = getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE).getInt("crossfader", 50).coerceIn(0, 100)
             setOnSeekBarChangeListener(volumeListener)
         }
         mixer.addView(crossfader, LinearLayout.LayoutParams(-1, dp(34)))
@@ -348,6 +349,7 @@ class MainActivity : AppCompatActivity() {
         lateinit var curveButton: Button
         curveButton = djButton("CROSSFADER: EQUAL POWER", Color.rgb(190, 205, 225)) {
             equalPowerCrossfade = !equalPowerCrossfade
+            getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE).edit().putBoolean("equal_power", equalPowerCrossfade).apply()
             curveButton.text = "CROSSFADER: " + if (equalPowerCrossfade) "EQUAL POWER" else "LINEAR"
             applyVolumes()
         }
@@ -884,8 +886,18 @@ class MainActivity : AppCompatActivity() {
         override fun onStopTrackingTouch(bar: SeekBar?) {}
     }
 
+    private fun restoreMixerMemory() {
+        val prefs = getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE)
+        equalPowerCrossfade = prefs.getBoolean("equal_power", true)
+    }
+
     private fun applyVolumes() {
         if (!::crossfader.isInitialized || !::master.isInitialized) return
+        getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE).edit()
+            .putInt("master", master.progress)
+            .putInt("crossfader", crossfader.progress)
+            .putBoolean("equal_power", equalPowerCrossfade)
+            .apply()
         val x = crossfader.progress / 100.0
         val m = master.progress / 100f
         val ga = (gainA?.progress ?: 100) / 100f
