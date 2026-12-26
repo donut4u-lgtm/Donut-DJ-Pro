@@ -55,7 +55,7 @@ class MainActivity : AppCompatActivity() {
     private val bass = arrayOfNulls<BassBoost>(2)
     private val reverb = arrayOfNulls<PresetReverb>(2)
     private val virtualizer = arrayOfNulls<Virtualizer>(2)
-    private val reverbPresetIndex = IntArray(2)
+    private val reverbPresetIndex = IntArray(2) { -1 }
     private val samplePlayers = arrayOfNulls<ExoPlayer>(8)
     private var sampleTarget = 0
     private var pendingLibraryDeck = 0
