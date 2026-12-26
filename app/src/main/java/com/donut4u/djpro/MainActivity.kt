@@ -582,8 +582,8 @@ class MainActivity : AppCompatActivity() {
     private fun loadTrack(index: Int, uri: Uri) {
         val p = player(index)
         val metadata = MediaMetadataRetriever()
-        val title: String
-        val artist: String
+        var title = "Untitled track"
+        var artist = "Unknown artist"
         var durationMs = 0L
         try {
             metadata.setDataSource(this, uri)
