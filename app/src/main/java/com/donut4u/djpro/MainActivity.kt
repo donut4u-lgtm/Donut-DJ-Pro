@@ -7,6 +7,7 @@ import android.graphics.RectF
 import android.media.audiofx.Equalizer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.PresetReverb
+import java.util.concurrent.Executors
 import androidx.media3.common.PlaybackParameters
 import android.net.Uri
 import android.os.Bundle
@@ -51,6 +52,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val handler = Handler(Looper.getMainLooper())
+    private val waveformExecutor = Executors.newFixedThreadPool(2)
+    private val waveformGeneration = IntArray(2)
     private val pickA = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(0, uri) } }
     private val pickB = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(1, uri) } }
 
@@ -289,6 +292,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(160, 173, 190))
         })
+        panel.addView(WaveformView(this, accent).apply { tag = "waveform_" + index }, LinearLayout.LayoutParams(-1, dp(58)))
         panel.addView(SeekBar(this).apply {
             tag = "seek_" + index
             max = 1000
@@ -468,6 +472,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (loopActive[i] && loopEnd[i] > loopStart[i] && p.currentPosition >= loopEnd[i]) p.seekTo(loopStart[i])
             if (time != null) time.text = clock(p.currentPosition) + " / " + clock(p.duration)
+            root.findViewWithTag<WaveformView>("waveform_" + i)?.setPlayhead(if (p.duration > 0 && p.duration != androidx.media3.common.C.TIME_UNSET) p.currentPosition.toFloat() / p.duration else 0f)
             if (seek != null && p.duration > 0 && !seek.isPressed) {
                 val position = (p.currentPosition * 1000 / p.duration).toInt().coerceIn(0, 1000)
                 seek.progress = position
@@ -480,6 +485,16 @@ class MainActivity : AppCompatActivity() {
         val p = player(index)
         p.setMediaItem(MediaItem.fromUri(uri))
         p.prepare()
+        val generation = ++waveformGeneration[index]
+        root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(null, "ANALYZING AUDIO WAVEFORM…")
+        waveformExecutor.execute {
+            val peaks = try { AudioWaveformDecoder.decode(this, uri) } catch (_: Exception) { null }
+            handler.post {
+                if (!isFinishing && !isDestroyed && waveformGeneration[index] == generation) {
+                    root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(peaks, if (peaks == null) "WAVEFORM UNAVAILABLE" else "AUDIO WAVEFORM")
+                }
+            }
+        }
         p.addListener(object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == androidx.media3.common.Player.STATE_READY) attachAudioEffects(index, p.audioSessionId)
@@ -651,6 +666,51 @@ class MainActivity : AppCompatActivity() {
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+
+    private class WaveformView(context: android.content.Context, private val accent: Int) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var peaks: FloatArray? = null
+        private var message = "LOAD A TRACK TO ANALYZE ITS WAVEFORM"
+        private var playhead = 0f
+        fun setWaveform(data: FloatArray?, label: String) {
+            peaks = data
+            message = label
+            invalidate()
+        }
+        fun setPlayhead(value: Float) {
+            playhead = value.coerceIn(0f, 1f)
+            invalidate()
+        }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawColor(Color.rgb(8, 12, 19))
+            val data = peaks
+            if (data == null || data.isEmpty()) {
+                paint.color = Color.rgb(135, 151, 172)
+                paint.textSize = dp(8f)
+                paint.textAlign = Paint.Align.CENTER
+                paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                canvas.drawText(message, width / 2f, height / 2f + dp(3f), paint)
+                return
+            }
+            val center = height / 2f
+            val step = width.toFloat() / data.size
+            paint.strokeWidth = maxOf(dp(1f), step * 0.66f)
+            paint.strokeCap = Paint.Cap.ROUND
+            for (i in data.indices) {
+                val amp = (data[i].coerceIn(0.025f, 1f) * (height * 0.43f))
+                val x = (i + 0.5f) * step
+                paint.color = if (i.toFloat() / data.size <= playhead) accent else Color.rgb(75, 91, 112)
+                canvas.drawLine(x, center - amp, x, center + amp, paint)
+            }
+            paint.color = Color.WHITE
+            paint.strokeWidth = dp(1f)
+            val markerX = width * playhead
+            canvas.drawLine(markerX, dp(2f), markerX, height - dp(2f), paint)
+        }
+        private fun dp(value: Float) = value * resources.displayMetrics.density
+    }
+
     private class VinylView(
         context: android.content.Context,
         private val accent: Int,
@@ -772,6 +832,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(progressTick)
+        waveformGeneration[0]++
+        waveformGeneration[1]++
+        waveformExecutor.shutdownNow()
         deckA.release()
         deckB.release()
         samplePlayers.forEach { it?.release() }
