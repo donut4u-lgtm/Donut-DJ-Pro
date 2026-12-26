@@ -115,6 +115,9 @@ class MixRecordingService : Service() {
                 } finally {
                     stopCaptureResources()
                     stopForeground(STOP_FOREGROUND_REMOVE)
+                    val resultMessage = failure?.let { "WAV export failed: $it" }
+                        ?: "Mix saved to Music/Donut DJ Pro"
+                    showResultNotification(resultMessage)
                     stopSelf()
                 }
             }
@@ -122,6 +125,7 @@ class MixRecordingService : Service() {
             failure = e.message ?: "Could not start recording"
             stopCaptureResources()
             stopForeground(STOP_FOREGROUND_REMOVE)
+            showResultNotification("Recording could not start: ${failure}")
             stopSelf()
         }
     }
@@ -194,6 +198,21 @@ class MixRecordingService : Service() {
         recorder = null
         try { projection?.stop() } catch (_: Exception) {}
         projection = null
+    }
+
+    private fun showResultNotification(message: String) {
+        val notification = buildResultNotification(message)
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun buildResultNotification(message: String): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID) else Notification.Builder(this)
+        return builder.setContentTitle("Donut DJ Pro • Recording")
+            .setContentText(message)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .build()
     }
 
     private fun createNotificationChannel() {
