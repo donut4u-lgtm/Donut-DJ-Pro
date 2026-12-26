@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
     private val bass = arrayOfNulls<BassBoost>(2)
     private val reverb = arrayOfNulls<PresetReverb>(2)
     private val virtualizer = arrayOfNulls<Virtualizer>(2)
+    private val reverbPresetIndex = IntArray(2)
     private val samplePlayers = arrayOfNulls<ExoPlayer>(8)
     private var sampleTarget = 0
     private var pendingLibraryDeck = 0
@@ -555,7 +556,7 @@ class MainActivity : AppCompatActivity() {
                 }
             })
             addView(djButton("BASS BOOST", accent) { toggleBass(index) })
-            addView(djButton("REVERB", accent) { toggleReverb(index) })
+            addView(djButton("REVERB PRESET", accent) { cycleReverb(index) })
             addView(djButton("STEREO WIDEN", accent) { toggleVirtualizer(index) })
         }
     }
@@ -712,6 +713,28 @@ class MainActivity : AppCompatActivity() {
             fx.enabled = !fx.enabled
         } catch (_: Exception) {
             Toast.makeText(this, "Reverb unavailable", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun cycleReverb(index: Int) {
+        try {
+            val fx = reverb[index] ?: return
+            val presets = shortArrayOf(
+                PresetReverb.PRESET_SMALLROOM,
+                PresetReverb.PRESET_MEDIUMROOM,
+                PresetReverb.PRESET_LARGEROOM,
+                PresetReverb.PRESET_MEDIUMHALL,
+                PresetReverb.PRESET_LARGEHALL,
+                PresetReverb.PRESET_PLATE
+            )
+            reverbPresetIndex[index] = (reverbPresetIndex[index] + 1) % presets.size
+            fx.preset = presets[reverbPresetIndex[index]]
+            fx.enabled = true
+            val names = arrayOf("SMALL ROOM", "MEDIUM ROOM", "LARGE ROOM", "MEDIUM HALL", "LARGE HALL", "PLATE")
+            Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
+                " reverb: " + names[reverbPresetIndex[index]], Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Reverb preset unavailable", Toast.LENGTH_SHORT).show()
         }
     }
 
