@@ -828,6 +828,7 @@ class MainActivity : AppCompatActivity() {
             virtualizer[index]?.release()
             eq[index] = Equalizer(0, sessionId).apply { enabled = true }
             for (band in 0..2) applyEffectiveEqBand(index, band)
+            syncScratchEffectStates(index)
             bass[index] = BassBoost(0, sessionId).apply { enabled = false }
             reverb[index] = PresetReverb(0, sessionId).apply { preset = PresetReverb.PRESET_SMALLROOM; enabled = false }
             virtualizer[index] = Virtualizer(0, sessionId).apply { enabled = false }
@@ -870,6 +871,32 @@ class MainActivity : AppCompatActivity() {
             val range = effect.bandLevelRange
             effect.setBandLevel(chosen, (effective * 12).coerceIn(range[0].toInt(), range[1].toInt()).toShort())
         } catch (_: Exception) {}
+        syncScratchEqBand(index, bandIndex)
+    }
+
+    private fun syncScratchEqBand(index: Int, bandIndex: Int) {
+        val sweep = filterSweep[index]
+        val offset = when {
+            sweep < 0 && bandIndex == 2 -> sweep
+            sweep < 0 && bandIndex == 1 -> sweep / 2
+            sweep > 0 && bandIndex == 0 -> -sweep
+            sweep > 0 && bandIndex == 1 -> -sweep / 2
+            else -> 0
+        }
+        val effective = if (eqKilled[index][bandIndex]) -100 else
+            (eqGain[index][bandIndex] + offset).coerceIn(-100, 100)
+        scratchDecks[index].setEqBand(bandIndex, effective, eqKilled[index][bandIndex])
+    }
+
+    private fun syncScratchEffectStates(index: Int) {
+        for (band in 0..2) syncScratchEqBand(index, band)
+        scratchDecks[index].setBassEnabled(bass[index]?.enabled == true)
+        val reverbFx = reverb[index]
+        scratchDecks[index].setReverb(
+            reverbFx?.preset ?: PresetReverb.PRESET_SMALLROOM,
+            reverbFx?.enabled == true
+        )
+        scratchDecks[index].setVirtualizerEnabled(virtualizer[index]?.enabled == true)
     }
 
     private fun toggleBass(index: Int) {
@@ -877,6 +904,7 @@ class MainActivity : AppCompatActivity() {
             val fx = bass[index] ?: return
             fx.setStrength(if (fx.enabled) 0 else 850)
             fx.enabled = !fx.enabled
+            scratchDecks[index].setBassEnabled(fx.enabled)
         } catch (_: Exception) {
             Toast.makeText(this, "Bass boost unavailable", Toast.LENGTH_SHORT).show()
         }
@@ -905,6 +933,7 @@ class MainActivity : AppCompatActivity() {
             reverbPresetIndex[index] = (reverbPresetIndex[index] + 1) % presets.size
             fx.preset = presets[reverbPresetIndex[index]]
             fx.enabled = true
+            scratchDecks[index].setReverb(fx.preset, true)
             val names = arrayOf("SMALL ROOM", "MEDIUM ROOM", "LARGE ROOM", "MEDIUM HALL", "LARGE HALL", "PLATE")
             Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
                 " reverb: " + names[reverbPresetIndex[index]], Toast.LENGTH_SHORT).show()
@@ -922,6 +951,7 @@ class MainActivity : AppCompatActivity() {
             }
             fx.setStrength(if (fx.enabled) 0 else 650)
             fx.enabled = !fx.enabled
+            scratchDecks[index].setVirtualizerEnabled(fx.enabled)
         } catch (_: Exception) {
             Toast.makeText(this, "Stereo widening unavailable", Toast.LENGTH_SHORT).show()
         }
