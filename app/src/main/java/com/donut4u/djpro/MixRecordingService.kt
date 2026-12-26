@@ -172,15 +172,17 @@ class MixRecordingService : Service() {
         }
         val uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("Could not create WAV in Music/Donut DJ Pro")
+        var exported = false
         try {
             contentResolver.openOutputStream(uri, "w")?.use { output ->
                 FileInputStream(file).use { input -> input.copyTo(output) }
             } ?: throw IllegalStateException("Could not write exported WAV")
+            exported = true
         } catch (e: Exception) {
             contentResolver.delete(uri, null, null)
             throw e
         } finally {
-            file.delete()
+            if (exported) file.delete()
         }
     }
 
