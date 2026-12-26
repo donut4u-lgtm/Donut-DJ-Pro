@@ -12,6 +12,9 @@ import android.media.audiofx.Virtualizer
 import java.util.concurrent.Executors
 import androidx.media3.common.PlaybackParameters
 import android.net.Uri
+import android.provider.MediaStore
+import android.content.ContentUris
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -54,6 +57,8 @@ class MainActivity : AppCompatActivity() {
     private val virtualizer = arrayOfNulls<Virtualizer>(2)
     private val samplePlayers = arrayOfNulls<ExoPlayer>(8)
     private var sampleTarget = 0
+    private var pendingLibraryDeck = 0
+    private data class LibraryTrack(val title: String, val artist: String, val uri: Uri)
     private val samplePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
             try { contentResolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
@@ -68,6 +73,10 @@ class MainActivity : AppCompatActivity() {
     private val trackDurationMs = LongArray(2)
     private val pickA = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(0, uri) } }
     private val pickB = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(1, uri) } }
+    private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) showMusicLibrary(pendingLibraryDeck)
+        else Toast.makeText(this, "Allow audio access to browse your music library", Toast.LENGTH_LONG).show()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -743,12 +752,67 @@ class MainActivity : AppCompatActivity() {
             })
         }, LinearLayout.LayoutParams(0, -2, 1f))
         browser.addView(djButton("LOAD TO A", Color.rgb(0, 224, 190)) {
-            pickA.launch(arrayOf("audio/*"))
+            browseMusic(0)
         }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
         browser.addView(djButton("LOAD TO B", Color.rgb(255, 91, 139)) {
-            pickB.launch(arrayOf("audio/*"))
+            browseMusic(1)
         }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
         root.addView(browser)
+    }
+
+    private fun browseMusic(deck: Int) {
+        val permission = if (android.os.Build.VERSION.SDK_INT >= 33)
+            android.Manifest.permission.READ_MEDIA_AUDIO
+        else android.Manifest.permission.READ_EXTERNAL_STORAGE
+        if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            pendingLibraryDeck = deck
+            audioPermission.launch(permission)
+        } else {
+            showMusicLibrary(deck)
+        }
+    }
+
+    private fun showMusicLibrary(deck: Int) {
+        val tracks = ArrayList<LibraryTrack>()
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST
+        )
+        try {
+            contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+                null,
+                MediaStore.Audio.Media.TITLE + " ASC"
+            )?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idColumn)
+                    val title = cursor.getString(titleColumn) ?: "Unknown track"
+                    val artist = cursor.getString(artistColumn) ?: "Unknown artist"
+                    tracks.add(LibraryTrack(title, artist,
+                        ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)))
+                }
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Unable to read the device music library", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (tracks.isEmpty()) {
+            Toast.makeText(this, "No music files found. Use LOAD TRACK to choose an audio file.", Toast.LENGTH_LONG).show()
+            if (deck == 0) pickA.launch(arrayOf("audio/*")) else pickB.launch(arrayOf("audio/*"))
+            return
+        }
+        val labels = tracks.map { it.title + "  —  " + it.artist }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (deck == 0) "LOAD TO DECK A" else "LOAD TO DECK B")
+            .setItems(labels) { _, which -> loadTrack(deck, tracks[which].uri) }
+            .setNegativeButton("CANCEL", null)
+            .show()
     }
 
     private fun addSamplerSection() {
