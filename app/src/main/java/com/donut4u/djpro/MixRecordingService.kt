@@ -105,7 +105,7 @@ class MixRecordingService : Service() {
                         while (running) {
                             val count = recorder?.read(buffer, 0, buffer.size) ?: 0
                             if (count > 0) stream.write(buffer, 0, count)
-                            else if (count < 0) throw IllegalStateException("Audio capture read failed: $count")
+                            else if (count < 0 && running) throw IllegalStateException("Audio capture read failed: $count")
                         }
                     }
                     writeWavHeader(file)
@@ -235,8 +235,9 @@ class MixRecordingService : Service() {
     }
 
     override fun onDestroy() {
+        // The capture worker owns finalization and resource release. Releasing the
+        // recorder here can race its last read and interrupt WAV export.
         finishCapture()
-        stopCaptureResources()
         super.onDestroy()
     }
 }
