@@ -668,9 +668,11 @@ class MainActivity : AppCompatActivity() {
                 textSize = 8f
                 setTextColor(Color.rgb(145, 159, 179))
             })
+            val savedGain = getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE)
+                .getInt("gain_" + index, 100).coerceIn(0, 100)
             val level = SeekBar(this@MainActivity).apply {
                 max = 100
-                progress = 100
+                progress = savedGain
                 progressTintList = android.content.res.ColorStateList.valueOf(accent)
                 thumbTintList = android.content.res.ColorStateList.valueOf(accent)
                 setOnSeekBarChangeListener(volumeListener)
@@ -896,6 +898,8 @@ class MainActivity : AppCompatActivity() {
         getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE).edit()
             .putInt("master", master.progress)
             .putInt("crossfader", crossfader.progress)
+            .putInt("gain_0", gainA?.progress ?: 100)
+            .putInt("gain_1", gainB?.progress ?: 100)
             .putBoolean("equal_power", equalPowerCrossfade)
             .apply()
         val x = crossfader.progress / 100.0
