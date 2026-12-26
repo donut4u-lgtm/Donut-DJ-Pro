@@ -1036,12 +1036,50 @@ class MainActivity : AppCompatActivity() {
             if (deck == 0) pickA.launch(arrayOf("audio/*")) else pickB.launch(arrayOf("audio/*"))
             return
         }
-        val labels = tracks.map { it.title + "  —  " + it.artist }.toTypedArray()
-        android.app.AlertDialog.Builder(this)
-            .setTitle(if (deck == 0) "LOAD TO DECK A" else "LOAD TO DECK B")
-            .setItems(labels) { _, which -> loadTrack(deck, tracks[which].uri) }
+        val labels = tracks.map { it.title + "  —  " + it.artist }
+        val search = EditText(this).apply {
+            hint = "Search title or artist…"
+            singleLine = true
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(145, 160, 181))
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = panelBackground(Color.rgb(17, 22, 31), dp(9).toFloat())
+        }
+        val list = ListView(this).apply {
+            divider = android.graphics.drawable.ColorDrawable(Color.rgb(45, 55, 70))
+            dividerHeight = dp(1)
+            isFastScrollEnabled = true
+        }
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
+        list.adapter = adapter
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(6), dp(12), dp(4))
+            addView(search, LinearLayout.LayoutParams(-1, dp(48)))
+            addView(list, LinearLayout.LayoutParams(-1, dp(360)))
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(if (deck == 0) "LOAD TO DECK A  •  ${tracks.size} TRACKS" else "LOAD TO DECK B  •  ${tracks.size} TRACKS")
+            .setView(content)
             .setNegativeButton("CANCEL", null)
-            .show()
+            .create()
+        list.setOnItemClickListener { _, _, position, _ ->
+            val chosenLabel = adapter.getItem(position)
+            val originalIndex = labels.indexOf(chosenLabel)
+            if (originalIndex >= 0) {
+                dialog.dismiss()
+                loadTrack(deck, tracks[originalIndex].uri)
+            }
+        }
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
+                adapter.filter.filter(text)
+            }
+            override fun afterTextChanged(editable: android.text.Editable?) {}
+        })
+        dialog.show()
     }
 
     private fun addSamplerSection() {
