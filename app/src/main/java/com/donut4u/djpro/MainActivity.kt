@@ -666,7 +666,7 @@ class MainActivity : AppCompatActivity() {
                 })
                 addView(SeekBar(this@MainActivity).apply {
                     max = 200
-                    progress = 100
+                    progress = 100 + eqGain[index][bandIndex]
                     progressTintList = android.content.res.ColorStateList.valueOf(accent)
                     thumbTintList = android.content.res.ColorStateList.valueOf(accent)
                     setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -699,7 +699,7 @@ class MainActivity : AppCompatActivity() {
             })
             addView(SeekBar(this@MainActivity).apply {
                 max = 200
-                progress = 100
+                progress = 100 + filterSweep[index]
                 progressTintList = android.content.res.ColorStateList.valueOf(accent)
                 thumbTintList = android.content.res.ColorStateList.valueOf(accent)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -1039,33 +1039,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleBass(index: Int) {
+        bassEnabled[index] = !bassEnabled[index]
+        saveDeckFxMemory(index)
+        scratchDecks[index].setBassEnabled(bassEnabled[index])
         try {
-            bassEnabled[index] = !bassEnabled[index]
-            val fx = bass[index] ?: return
-            fx.setStrength(if (bassEnabled[index]) 850 else 0)
-            fx.enabled = bassEnabled[index]
-            scratchDecks[index].setBassEnabled(bassEnabled[index])
-            saveDeckFxMemory(index)
+            bass[index]?.let { fx ->
+                fx.setStrength(if (bassEnabled[index]) 850 else 0)
+                fx.enabled = bassEnabled[index]
+            }
         } catch (_: Exception) {
-            Toast.makeText(this, "Bass boost unavailable", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Bass boost unavailable on this device", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun toggleReverb(index: Int) {
-        try {
-            reverbEnabled[index] = !reverbEnabled[index]
-            val fx = reverb[index] ?: return
-            fx.enabled = reverbEnabled[index]
-            scratchDecks[index].setReverb(fx.preset, reverbEnabled[index])
-            saveDeckFxMemory(index)
-        } catch (_: Exception) {
-            Toast.makeText(this, "Reverb unavailable", Toast.LENGTH_SHORT).show()
+        reverbEnabled[index] = !reverbEnabled[index]
+        saveDeckFxMemory(index)
+        val preset = reverb[index]?.preset ?: PresetReverb.PRESET_SMALLROOM
+        scratchDecks[index].setReverb(preset, reverbEnabled[index])
+        try { reverb[index]?.enabled = reverbEnabled[index] }
+        catch (_: Exception) {
+            Toast.makeText(this, "Reverb unavailable on this device", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun cycleReverb(index: Int) {
         try {
-            val fx = reverb[index] ?: return
             val presets = shortArrayOf(
                 PresetReverb.PRESET_SMALLROOM,
                 PresetReverb.PRESET_MEDIUMROOM,
@@ -1075,10 +1074,13 @@ class MainActivity : AppCompatActivity() {
                 PresetReverb.PRESET_PLATE
             )
             reverbPresetIndex[index] = (reverbPresetIndex[index] + 1) % presets.size
-            fx.preset = presets[reverbPresetIndex[index]]
+            val selectedPreset = presets[reverbPresetIndex[index]]
             reverbEnabled[index] = true
-            fx.enabled = true
-            scratchDecks[index].setReverb(fx.preset, true)
+            reverb[index]?.let { fx ->
+                fx.preset = selectedPreset
+                fx.enabled = true
+            }
+            scratchDecks[index].setReverb(selectedPreset, true)
             saveDeckFxMemory(index)
             val names = arrayOf("SMALL ROOM", "MEDIUM ROOM", "LARGE ROOM", "MEDIUM HALL", "LARGE HALL", "PLATE")
             Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
