@@ -18,6 +18,8 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
     @Volatile private var echoDelayMs = 250
     private var sampleRate = 0
     private var channels = 0
+    private var encoding = C.ENCODING_INVALID
+    private var bytesPerSample = 2
     private var delayFrames = 1
     private var echoLine = FloatArray(0)
     private var flangeLine = FloatArray(0)
@@ -30,13 +32,16 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
     fun setEchoDelayMs(milliseconds: Int) { echoDelayMs = milliseconds.coerceIn(50, 1800) }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT ||
+        if ((inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
+                inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) ||
             inputAudioFormat.channelCount !in 1..2 ||
             inputAudioFormat.sampleRate <= 0) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
         sampleRate = inputAudioFormat.sampleRate
         channels = inputAudioFormat.channelCount
+        encoding = inputAudioFormat.encoding
+        bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
         delayFrames = (sampleRate * 2.0f).toInt().coerceAtLeast(2)
         echoLine = FloatArray(delayFrames * channels)
         flangeLine = FloatArray((sampleRate * 0.025f).toInt().coerceAtLeast(2) * channels)
@@ -50,7 +55,7 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
         val bytes = inputBuffer.remaining()
         if (bytes <= 0) return
         val output = replaceOutputBuffer(bytes)
-        val frames = bytes / (2 * channels)
+        val frames = bytes / (bytesPerSample * channels)
         val flangeFrames = (flangeLine.size / channels).coerceAtLeast(2)
         val echoDelay = (sampleRate * echoDelayMs / 1000f).toInt().coerceIn(1, delayFrames - 1)
         val lfoStep = 2.0 * PI * 0.22 / sampleRate.toDouble()
@@ -65,7 +70,7 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
             val flangeNextFrame = (flangeReadFrame - 1 + flangeFrames) % flangeFrames
 
             repeat(channels) { channel ->
-                val dry = inputBuffer.short.toFloat() / 32768f
+                val dry = if (encoding == C.ENCODING_PCM_FLOAT) inputBuffer.float.coerceIn(-1f, 1f) else inputBuffer.short.toFloat() / 32768f
                 val echoIndex = echoReadFrame * channels + channel
                 val flangeIndex = flangeReadFrame * channels + channel
                 val flangeNextIndex = flangeNextFrame * channels + channel
@@ -81,7 +86,11 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
                 val flangeInput = dry + if (flangerEnabled) delayedFlange * 0.18f else 0f
                 echoLine[echoIndex] = echoInput.coerceIn(-1.5f, 1.5f)
                 flangeLine[flangeWriteFrame * channels + channel] = flangeInput.coerceIn(-1.5f, 1.5f)
-                output.putShort((wet.coerceIn(-1f, 0.99997f) * 32767f).toInt().toShort())
+                if (encoding == C.ENCODING_PCM_FLOAT) {
+                    output.putFloat(wet.coerceIn(-1f, 1f))
+                } else {
+                    output.putShort((wet.coerceIn(-1f, 0.99997f) * 32767f).toInt().toShort())
+                }
             }
             writeFrame = (writeFrame + 1) % delayFrames
             flangeWriteFrame = (flangeWriteFrame + 1) % flangeFrames
@@ -104,6 +113,8 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
         flangeLine = FloatArray(0)
         sampleRate = 0
         channels = 0
+        encoding = C.ENCODING_INVALID
+        bytesPerSample = 2
         delayFrames = 1
     }
 }
