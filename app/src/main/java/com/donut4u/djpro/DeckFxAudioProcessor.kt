@@ -89,7 +89,7 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
         output.flip()
     }
 
-    override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+    override fun onFlush() {
         echoLine.fill(0f)
         flangeLine.fill(0f)
         writeFrame = 0
