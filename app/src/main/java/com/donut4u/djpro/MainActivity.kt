@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val waveformExecutor = Executors.newFixedThreadPool(2)
     private val waveformGeneration = IntArray(2)
+    private val waveformData = arrayOfNulls<FloatArray>(2)
     private val pickA = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(0, uri) } }
     private val pickB = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(1, uri) } }
 
@@ -577,12 +578,19 @@ class MainActivity : AppCompatActivity() {
         p.setMediaItem(MediaItem.Builder().setUri(uri).setMediaMetadata(mediaMetadata).build())
         p.prepare()
         val generation = ++waveformGeneration[index]
-        root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(null, "ANALYZING AUDIO WAVEFORM…")
+        waveformData[index] = null
+        root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(null, "ANALYZING WAVEFORM + BPM…")
         waveformExecutor.execute {
             val peaks = try { AudioWaveformDecoder.decode(this, uri) } catch (_: Exception) { null }
             handler.post {
                 if (!isFinishing && !isDestroyed && waveformGeneration[index] == generation) {
+                    waveformData[index] = peaks
                     root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(peaks, if (peaks == null) "WAVEFORM UNAVAILABLE" else "AUDIO WAVEFORM")
+                    val duration = player(index).duration
+                    val detected = if (peaks != null && duration > 0L && duration != androidx.media3.common.C.TIME_UNSET)
+                        AudioWaveformDecoder.estimateBpm(peaks, duration) else null
+                    if (detected != null) updateDetectedBpm(index, detected)
+                    else Toast.makeText(this, "Waveform ready; BPM could not be estimated reliably", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -741,6 +749,15 @@ class MainActivity : AppCompatActivity() {
             }
             root.addView(row)
         }
+    }
+
+    private fun updateDetectedBpm(index: Int, value: Float) {
+        bpm[index] = value
+        root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(value.toInt().toString())
+        root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
+            "33⅓ RPM     •     " + value.toInt() + " BPM  •  AUTO"
+        Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
+            " estimated at " + value.toInt() + " BPM", Toast.LENGTH_SHORT).show()
     }
 
     private fun applyPitch(index: Int, value: Int) {
