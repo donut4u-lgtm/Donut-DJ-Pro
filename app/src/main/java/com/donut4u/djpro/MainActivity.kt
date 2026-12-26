@@ -347,7 +347,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         })
         lateinit var curveButton: Button
-        curveButton = djButton("CROSSFADER: EQUAL POWER", Color.rgb(190, 205, 225)) {
+        curveButton = djButton("CROSSFADER: " + if (equalPowerCrossfade) "EQUAL POWER" else "LINEAR", Color.rgb(190, 205, 225)) {
             equalPowerCrossfade = !equalPowerCrossfade
             getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE).edit().putBoolean("equal_power", equalPowerCrossfade).apply()
             curveButton.text = "CROSSFADER: " + if (equalPowerCrossfade) "EQUAL POWER" else "LINEAR"
