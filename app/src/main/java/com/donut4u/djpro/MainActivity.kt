@@ -618,12 +618,16 @@ class MainActivity : AppCompatActivity() {
         root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(null, "ANALYZING AUDIO + BPM…")
         waveformExecutor.execute {
             val scratchAudio = try { ScratchAudioDeck.decode(this, uri) } catch (_: Exception) { null }
-            val peaks = scratchAudio?.waveform
+            val peaks = scratchAudio?.waveform ?: try { AudioWaveformDecoder.decode(this, uri) } catch (_: Exception) { null }
             handler.post {
                 if (!isFinishing && !isDestroyed && waveformGeneration[index] == generation) {
                     waveformData[index] = peaks
                     scratchDecks[index].setAudio(scratchAudio)
-                    root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(peaks, if (peaks == null) "AUDIO ANALYSIS UNAVAILABLE" else "AUDIO WAVEFORM • SCRATCH READY")
+                    root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(peaks, when {
+                        scratchAudio != null -> "AUDIO WAVEFORM • SCRATCH READY"
+                        peaks != null -> "WAVEFORM READY • SCRATCH ENGINE UNAVAILABLE"
+                        else -> "AUDIO ANALYSIS UNAVAILABLE"
+                    })
                     val durationForAnalysis = if (trackDurationMs[index] > 0L) trackDurationMs[index]
                         else player(index).duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
                     val detected = if (peaks != null && durationForAnalysis > 0L)
