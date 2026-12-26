@@ -33,6 +33,7 @@ import kotlin.math.sin
 class MainActivity : AppCompatActivity() {
     private lateinit var deckA: ExoPlayer
     private lateinit var deckB: ExoPlayer
+    private val scratchDecks = Array(2) { ScratchAudioDeck() }
     private lateinit var root: LinearLayout
     private lateinit var crossfader: SeekBar
     private lateinit var master: SeekBar
@@ -299,7 +300,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(5), 0, dp(3))
         })
         if (showPlatter) {
-            panel.addView(VinylView(this, accent, player), LinearLayout.LayoutParams(-1, dp(164)))
+            panel.addView(VinylView(this, accent, player, scratchDecks[index]), LinearLayout.LayoutParams(-1, dp(164)))
         } else {
             panel.addView(TextView(this).apply {
                 text = if (index == 0) "DECK A" else "DECK B"
@@ -613,13 +614,16 @@ class MainActivity : AppCompatActivity() {
         p.prepare()
         val generation = ++waveformGeneration[index]
         waveformData[index] = null
-        root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(null, "ANALYZING WAVEFORM + BPM…")
+        scratchDecks[index].setAudio(null)
+        root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(null, "ANALYZING AUDIO + BPM…")
         waveformExecutor.execute {
-            val peaks = try { AudioWaveformDecoder.decode(this, uri) } catch (_: Exception) { null }
+            val scratchAudio = try { ScratchAudioDeck.decode(this, uri) } catch (_: Exception) { null }
+            val peaks = scratchAudio?.waveform
             handler.post {
                 if (!isFinishing && !isDestroyed && waveformGeneration[index] == generation) {
                     waveformData[index] = peaks
-                    root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(peaks, if (peaks == null) "WAVEFORM UNAVAILABLE" else "AUDIO WAVEFORM")
+                    scratchDecks[index].setAudio(scratchAudio)
+                    root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(peaks, if (peaks == null) "AUDIO ANALYSIS UNAVAILABLE" else "AUDIO WAVEFORM • SCRATCH READY")
                     val durationForAnalysis = if (trackDurationMs[index] > 0L) trackDurationMs[index]
                         else player(index).duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
                     val detected = if (peaks != null && durationForAnalysis > 0L)
@@ -1086,7 +1090,8 @@ class MainActivity : AppCompatActivity() {
     private class VinylView(
         context: android.content.Context,
         private val accent: Int,
-        private val player: ExoPlayer
+        private val player: ExoPlayer,
+        private val scratchDeck: ScratchAudioDeck
     ) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var rotation = 0f
@@ -1094,6 +1099,8 @@ class MainActivity : AppCompatActivity() {
         private var downAngle = 0f
         private var lastAngle = 0f
         private var accumulatedAngle = 0f
+        private var lastTouchMs = 0L
+        private var scratchActive = false
         private var startPosition = 0L
         private var wasPlaying = false
         private var scratching = false
@@ -1174,27 +1181,42 @@ class MainActivity : AppCompatActivity() {
                     startPosition = player.currentPosition
                     wasPlaying = player.isPlaying
                     if (wasPlaying) player.pause()
+                    scratchActive = scratchDeck.startScratch(startPosition)
+                    lastTouchMs = android.os.SystemClock.elapsedRealtime()
                     scratching = true
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
                 android.view.MotionEvent.ACTION_MOVE -> {
-                    val duration = player.duration
-                    if (duration > 0 && duration != androidx.media3.common.C.TIME_UNSET) {
-                        val angle = touchAngle(event.x, event.y)
-                        var delta = angle - lastAngle
-                        if (delta > 180f) delta -= 360f
-                        if (delta < -180f) delta += 360f
-                        accumulatedAngle += delta
-                        lastAngle = angle
-                        rotation = (rotation + delta + 360f) % 360f
-                        val movement = (accumulatedAngle / 360f * 1818f).toLong()
-                        player.seekTo((startPosition + movement).coerceIn(0L, duration))
-                        invalidate()
+                    val angle = touchAngle(event.x, event.y)
+                    var delta = angle - lastAngle
+                    if (delta > 180f) delta -= 360f
+                    if (delta < -180f) delta += 360f
+                    accumulatedAngle += delta
+                    lastAngle = angle
+                    rotation = (rotation + delta + 360f) % 360f
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val elapsed = (now - lastTouchMs).coerceAtLeast(1L)
+                    val movementMs = delta / 360f * 1818f
+                    if (scratchActive) {
+                        scratchDeck.setScratchRate(movementMs / elapsed.toFloat())
+                    } else {
+                        val duration = player.duration
+                        if (duration > 0 && duration != androidx.media3.common.C.TIME_UNSET) {
+                            val movement = (accumulatedAngle / 360f * 1818f).toLong()
+                            player.seekTo((startPosition + movement).coerceIn(0L, duration))
+                        }
                     }
+                    lastTouchMs = now
+                    invalidate()
                     return true
                 }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (scratchActive) {
+                        val scratchPosition = scratchDeck.stopScratch()
+                        player.seekTo(scratchPosition)
+                        scratchActive = false
+                    }
                     scratching = false
                     if (wasPlaying) player.play()
                     parent?.requestDisallowInterceptTouchEvent(false)
@@ -1225,6 +1247,7 @@ class MainActivity : AppCompatActivity() {
         waveformGeneration[0]++
         waveformGeneration[1]++
         waveformExecutor.shutdownNow()
+        scratchDecks.forEach { it.release() }
         deckA.release()
         deckB.release()
         samplePlayers.forEach { it?.release() }
