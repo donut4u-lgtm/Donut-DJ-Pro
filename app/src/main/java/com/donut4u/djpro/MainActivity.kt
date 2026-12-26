@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private val deckFxProcessors = Array(2) { DeckFxAudioProcessor() }
     private val deckEchoEnabled = BooleanArray(2)
     private val deckFlangerEnabled = BooleanArray(2)
+    private val deckEchoDelayMs = IntArray(2) { 250 }
     private lateinit var root: LinearLayout
     private lateinit var crossfader: SeekBar
     private lateinit var master: SeekBar
@@ -490,6 +491,22 @@ class MainActivity : AppCompatActivity() {
             echoButton.text = "ECHO: " + if (deckEchoEnabled[index]) "ON" else "OFF"
         }
         panel.addView(echoButton)
+        val echoTimes = intArrayOf(125, 250, 500, 1000)
+        lateinit var echoTimeButton: Button
+        fun echoTimeLabel(ms: Int): String = when (ms) {
+            125 -> "⅛ BEAT"
+            250 -> "¼ BEAT"
+            500 -> "½ BEAT"
+            else -> "1 BEAT"
+        }
+        echoTimeButton = djButton("ECHO TIME: " + echoTimeLabel(deckEchoDelayMs[index]), accent) {
+            val current = echoTimes.indexOf(deckEchoDelayMs[index]).coerceAtLeast(0)
+            deckEchoDelayMs[index] = echoTimes[(current + 1) % echoTimes.size]
+            deckFxProcessors[index].setEchoDelayMs(deckEchoDelayMs[index])
+            saveDeckFxMemory(index)
+            echoTimeButton.text = "ECHO TIME: " + echoTimeLabel(deckEchoDelayMs[index])
+        }
+        panel.addView(echoTimeButton)
         lateinit var flangerButton: Button
         flangerButton = djButton("FLANGER: " + if (deckFlangerEnabled[index]) "ON" else "OFF", accent) {
             deckFlangerEnabled[index] = !deckFlangerEnabled[index]
@@ -990,7 +1007,9 @@ class MainActivity : AppCompatActivity() {
             reverbPresetIndex[deck] = prefs.getInt("d" + deck + "_reverb_preset", -1).coerceIn(-1, 5)
             deckEchoEnabled[deck] = prefs.getBoolean("d" + deck + "_echo", false)
             deckFlangerEnabled[deck] = prefs.getBoolean("d" + deck + "_flanger", false)
+            deckEchoDelayMs[deck] = prefs.getInt("d" + deck + "_echo_ms", 250).coerceIn(50, 1800)
             deckFxProcessors[deck].setEchoEnabled(deckEchoEnabled[deck])
+            deckFxProcessors[deck].setEchoDelayMs(deckEchoDelayMs[deck])
             deckFxProcessors[deck].setFlangerEnabled(deckFlangerEnabled[deck])
             scratchEcho[deck] = deckEchoEnabled[deck]
             scratchFlanger[deck] = deckFlangerEnabled[deck]
@@ -1012,6 +1031,7 @@ class MainActivity : AppCompatActivity() {
             .putInt("d" + deck + "_reverb_preset", reverbPresetIndex[deck])
             .putBoolean("d" + deck + "_echo", deckEchoEnabled[deck])
             .putBoolean("d" + deck + "_flanger", deckFlangerEnabled[deck])
+            .putInt("d" + deck + "_echo_ms", deckEchoDelayMs[deck])
             .apply()
     }
 
