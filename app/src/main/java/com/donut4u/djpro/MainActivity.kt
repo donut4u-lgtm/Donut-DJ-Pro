@@ -101,6 +101,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val handler = Handler(Looper.getMainLooper())
+    private val loopMonitor = object : Runnable {
+        override fun run() {
+            var active = false
+            for (i in 0..1) {
+                if (loopActive[i] && loopEnd[i] > loopStart[i]) {
+                    active = true
+                    val p = player(i)
+                    if (p.isPlaying && p.currentPosition >= loopEnd[i]) {
+                        p.seekTo(loopStart[i])
+                    }
+                }
+            }
+            if (active && !isFinishing && !isDestroyed) handler.postDelayed(this, 12L)
+        }
+    }
+    private fun startLoopMonitor() {
+        handler.removeCallbacks(loopMonitor)
+        handler.post(loopMonitor)
+    }
     private val waveformExecutor = Executors.newFixedThreadPool(2)
     private val waveformGeneration = IntArray(2)
     private val waveformData = arrayOfNulls<FloatArray>(2)
@@ -523,6 +542,7 @@ class MainActivity : AppCompatActivity() {
         loopRow.addView(djButton("LOOP OUT", accent) {
             if (!loopActive[index] && loopStart[index] >= 0L && player.currentPosition > loopStart[index]) {
                 loopEnd[index] = player.currentPosition; loopActive[index] = true
+                startLoopMonitor()
                 player.seekTo(loopStart[index]); player.play()
             } else {
                 loopActive[index] = false; loopStart[index] = -1L; loopEnd[index] = -1L
@@ -689,7 +709,6 @@ class MainActivity : AppCompatActivity() {
                 if (title != null) track.text = title.toString()
                 overviewTrack?.text = title?.toString() ?: track.text
             }
-            if (loopActive[i] && loopEnd[i] > loopStart[i] && p.currentPosition >= loopEnd[i]) p.seekTo(loopStart[i])
             if (time != null) time.text = clock(p.currentPosition) + " / " + clock(p.duration)
             root.findViewWithTag<WaveformView>("waveform_" + i)?.setPlayhead(if (p.duration > 0 && p.duration != androidx.media3.common.C.TIME_UNSET) p.currentPosition.toFloat() / p.duration else 0f)
             if (seek != null && p.duration > 0 && !seek.isPressed) {
@@ -1134,6 +1153,7 @@ class MainActivity : AppCompatActivity() {
         loopStart[index] = start
         loopEnd[index] = end
         loopActive[index] = true
+        startLoopMonitor()
         Toast.makeText(this, beats.toString() + "-beat loop active", Toast.LENGTH_SHORT).show()
     }
 
@@ -1397,6 +1417,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(progressTick)
+        handler.removeCallbacks(loopMonitor)
         waveformGeneration[0]++
         waveformGeneration[1]++
         waveformExecutor.shutdownNow()
