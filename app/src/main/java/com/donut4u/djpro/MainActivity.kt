@@ -40,6 +40,7 @@ class MainActivity : AppCompatActivity() {
     private val loopEnd = longArrayOf(-1L, -1L)
     private val loopActive = booleanArrayOf(false, false)
     private val bpm = floatArrayOf(120f, 120f)
+    private val pitchRange = floatArrayOf(0.08f, 0.08f)
     private val lastTap = LongArray(2)
     private val tapIntervals = Array(2) { LongArray(4) }
     private val tapCounts = IntArray(2)
@@ -363,19 +364,31 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(5), 0, 0)
         })
-        panel.addView(SeekBar(this).apply {
+        val pitchSeek = SeekBar(this).apply {
+            tag = "pitch_seek_" + index
             max = 200
             progress = 100
             progressTintList = android.content.res.ColorStateList.valueOf(accent)
             thumbTintList = android.content.res.ColorStateList.valueOf(accent)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                    player.playbackParameters = PlaybackParameters(0.5f + value / 200f)
+                    applyPitch(index, value)
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
                 override fun onStopTrackingTouch(bar: SeekBar?) {}
             })
-        })
+        }
+        panel.addView(pitchSeek)
+        val pitchRanges = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(8, 16, 50).forEach { range ->
+            pitchRanges.addView(djButton("±" + range + "%", accent) {
+                pitchRange[index] = range / 100f
+                applyPitch(index, pitchSeek.progress)
+            }, LinearLayout.LayoutParams(0, dp(32), 1f).apply {
+                if (range != 8) leftMargin = dp(3)
+            })
+        }
+        panel.addView(pitchRanges)
         val loopRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         loopRow.addView(djButton("LOOP IN", accent) {
             loopStart[index] = player.currentPosition; loopEnd[index] = -1L; loopActive[index] = false
@@ -706,6 +719,12 @@ class MainActivity : AppCompatActivity() {
             }
             root.addView(row)
         }
+    }
+
+    private fun applyPitch(index: Int, value: Int) {
+        val normalized = (value - 100) / 100f
+        val speed = (1f + normalized * pitchRange[index]).coerceIn(0.5f, 1.5f)
+        player(index).playbackParameters = PlaybackParameters(speed)
     }
 
     private fun tapTempo(index: Int) {
