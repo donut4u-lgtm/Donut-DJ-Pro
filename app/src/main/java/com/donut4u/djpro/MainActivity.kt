@@ -959,7 +959,9 @@ class MainActivity : AppCompatActivity() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var rotation = 0f
         private var lastFrame = 0L
-        private var downX = 0f
+        private var downAngle = 0f
+        private var lastAngle = 0f
+        private var accumulatedAngle = 0f
         private var startPosition = 0L
         private var wasPlaying = false
         private var scratching = false
@@ -1034,9 +1036,12 @@ class MainActivity : AppCompatActivity() {
         override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
+                    downAngle = touchAngle(event.x, event.y)
+                    lastAngle = downAngle
+                    accumulatedAngle = 0f
                     startPosition = player.currentPosition
                     wasPlaying = player.isPlaying
+                    if (wasPlaying) player.pause()
                     scratching = true
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
@@ -1044,9 +1049,14 @@ class MainActivity : AppCompatActivity() {
                 android.view.MotionEvent.ACTION_MOVE -> {
                     val duration = player.duration
                     if (duration > 0 && duration != androidx.media3.common.C.TIME_UNSET) {
-                        val delta = event.x - downX
-                        val movement = (delta / width.coerceAtLeast(1)) * duration * 1.8
-                        player.seekTo((startPosition + movement.toLong()).coerceIn(0L, duration))
+                        val angle = touchAngle(event.x, event.y)
+                        var delta = angle - lastAngle
+                        if (delta > 180f) delta -= 360f
+                        if (delta < -180f) delta += 360f
+                        accumulatedAngle += delta
+                        lastAngle = angle
+                        val movement = (accumulatedAngle / 360f * 1818f).toLong()
+                        player.seekTo((startPosition + movement).coerceIn(0L, duration))
                     }
                     return true
                 }
@@ -1065,6 +1075,12 @@ class MainActivity : AppCompatActivity() {
         override fun performClick(): Boolean {
             super.performClick()
             return true
+        }
+
+        private fun touchAngle(x: Float, y: Float): Float {
+            val dx = x - width / 2f
+            val dy = y - height / 2f
+            return Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
         }
 
         private fun dp(value: Float) = value * resources.displayMetrics.density
