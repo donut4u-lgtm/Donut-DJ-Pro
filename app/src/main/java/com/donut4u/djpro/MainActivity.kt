@@ -158,7 +158,7 @@ class MainActivity : AppCompatActivity() {
         console.addView(deckPanel(1, true), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) })
         root.addView(console)
 
-        root.addView(sectionTitle("PERFORMANCE SAMPLER"))
+        addMusicLibrarySection()
         addSamplerSection()
         setContentView(ScrollView(this).apply {
             isFillViewport = true
@@ -552,6 +552,37 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
             Toast.makeText(this, "Reverb unavailable", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun addMusicLibrarySection() {
+        root.addView(sectionTitle("MUSIC LIBRARY  •  LOCAL AUDIO"))
+        val browser = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            background = panelBackground(Color.rgb(17, 22, 31), dp(10).toFloat())
+        }
+        browser.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = "BROWSE DEVICE MUSIC"
+                textSize = 10f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "Load local audio files into either deck"
+                textSize = 8f
+                setTextColor(Color.rgb(145, 160, 181))
+            })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        browser.addView(djButton("LOAD TO A", Color.rgb(0, 224, 190)) {
+            pickA.launch(arrayOf("audio/*"))
+        }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
+        browser.addView(djButton("LOAD TO B", Color.rgb(255, 91, 139)) {
+            pickB.launch(arrayOf("audio/*"))
+        }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
+        root.addView(browser)
     }
 
     private fun addSamplerSection() {
