@@ -28,6 +28,10 @@ internal class ScratchAudioDeck {
     @Volatile private var cursorFrames = 0.0
     @Volatile private var rate = 0f
     @Volatile private var volume = 1f
+    @Volatile private var echoEnabled = false
+    @Volatile private var flangerEnabled = false
+    fun setEchoEnabled(enabled: Boolean) { echoEnabled = enabled }
+    fun setFlangerEnabled(enabled: Boolean) { flangerEnabled = enabled }
     @Volatile private var lastRateUpdate = 0L
     @Volatile private var running = false
     @Volatile private var outputTrack: AudioTrack? = null
@@ -96,6 +100,15 @@ internal class ScratchAudioDeck {
         renderThread = Thread({
             val buffer = ShortArray(256 * 2)
             val frames = data.pcm.size / 2
+            val echoFrames = (data.sampleRate * 0.28f).toInt().coerceAtLeast(1)
+            val echoL = FloatArray(echoFrames)
+            val echoR = FloatArray(echoFrames)
+            val flangeFrames = (data.sampleRate * 0.012f).toInt().coerceAtLeast(8)
+            val flangeL = FloatArray(flangeFrames)
+            val flangeR = FloatArray(flangeFrames)
+            var echoCursor = 0
+            var flangeCursor = 0
+            var lfoPhase = 0.0
             while (running) {
                 val currentTrack = outputTrack ?: break
                 val currentRate = if (SystemClock.elapsedRealtime() - lastRateUpdate > 90L) 0f else rate
@@ -114,8 +127,31 @@ internal class ScratchAudioDeck {
                         val right0 = data.pcm[index * 2 + 1].toFloat()
                         val left1 = data.pcm[(index + 1) * 2].toFloat()
                         val right1 = data.pcm[(index + 1) * 2 + 1].toFloat()
-                        buffer[frame * 2] = ((left0 + (left1 - left0) * fraction) * currentVolume).toInt().coerceIn(-32768, 32767).toShort()
-                        buffer[frame * 2 + 1] = ((right0 + (right1 - right0) * fraction) * currentVolume).toInt().coerceIn(-32768, 32767).toShort()
+                        var left = left0 + (left1 - left0) * fraction
+                        var right = right0 + (right1 - right0) * fraction
+                        if (echoEnabled) {
+                            val delayedL = echoL[echoCursor]
+                            val delayedR = echoR[echoCursor]
+                            echoL[echoCursor] = (left + delayedL * 0.38f).coerceIn(-32768f, 32767f)
+                            echoR[echoCursor] = (right + delayedR * 0.38f).coerceIn(-32768f, 32767f)
+                            left += delayedL * 0.32f
+                            right += delayedR * 0.32f
+                            echoCursor = (echoCursor + 1) % echoFrames
+                        }
+                        if (flangerEnabled) {
+                            val sweep = (0.5 + 0.5 * kotlin.math.sin(lfoPhase)).toFloat()
+                            val delay = (2f + sweep * (flangeFrames - 3)).toInt().coerceIn(1, flangeFrames - 1)
+                            val read = (flangeCursor - delay + flangeFrames) % flangeFrames
+                            left += flangeL[read] * 0.55f
+                            right += flangeR[read] * 0.55f
+                            flangeL[flangeCursor] = left
+                            flangeR[flangeCursor] = right
+                            flangeCursor = (flangeCursor + 1) % flangeFrames
+                            lfoPhase += 2.0 * Math.PI * 0.22 / data.sampleRate
+                            if (lfoPhase > Math.PI * 2.0) lfoPhase -= Math.PI * 2.0
+                        }
+                        buffer[frame * 2] = (left * currentVolume).toInt().coerceIn(-32768, 32767).toShort()
+                        buffer[frame * 2 + 1] = (right * currentVolume).toInt().coerceIn(-32768, 32767).toShort()
                         cursorFrames = position + currentRate
                     }
                 }
