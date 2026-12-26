@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         deckA = ExoPlayer.Builder(this).build()
         deckB = ExoPlayer.Builder(this).build()
         for (i in samplePlayers.indices) samplePlayers[i] = ExoPlayer.Builder(this).build().apply { volume = 0.85f }
