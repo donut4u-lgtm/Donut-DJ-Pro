@@ -477,10 +477,7 @@ class MainActivity : AppCompatActivity() {
             }
         }, LinearLayout.LayoutParams(0, dp(38), 1f))
         bpmRow.addView(djButton("TAP BPM", accent) { tapTempo(index) })
-        bpmRow.addView(djButton("TEMPO MATCH", accent) {
-            val ratio = (bpm[1 - index] / bpm[index]).coerceIn(0.5f, 2f)
-            player.playbackParameters = PlaybackParameters(ratio)
-        })
+        bpmRow.addView(djButton("BEAT SYNC", accent) { beatSync(index) })
         panel.addView(bpmRow)
         return panel
     }
@@ -880,6 +877,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun beatSync(index: Int) {
+        val target = player(index)
+        val reference = player(1 - index)
+        if (target.mediaItemCount == 0 || reference.mediaItemCount == 0) {
+            Toast.makeText(this, "Load tracks on both decks first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val targetBeatMs = 60000.0 / bpm[index].coerceIn(60f, 200f)
+        val referenceBeatMs = 60000.0 / bpm[1 - index].coerceIn(60f, 200f)
+        val speed = (bpm[1 - index] / bpm[index]).coerceIn(0.5f, 2f)
+        target.playbackParameters = PlaybackParameters(speed)
+        val referencePhase = (reference.currentPosition % referenceBeatMs.toLong()).toDouble() / referenceBeatMs
+        val targetBeat = kotlin.math.round(target.currentPosition / targetBeatMs).toLong()
+        val aligned = (targetBeat * targetBeatMs + referencePhase * targetBeatMs).toLong()
+        if (target.duration > 0L && target.duration != androidx.media3.common.C.TIME_UNSET) {
+            target.seekTo(aligned.coerceIn(0L, target.duration))
+        }
+        Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") + " beat aligned", Toast.LENGTH_SHORT).show()
+    }
+
     private fun updateDetectedBpm(index: Int, value: Float) {
         bpm[index] = value
         root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(value.toInt().toString())
@@ -926,7 +943,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val beatMs = (60000.0 / bpm[index].coerceIn(60f, 200f)).toLong()
-        val start = p.currentPosition
+        val start = (p.currentPosition / beatMs) * beatMs
         val end = (start + beatMs * beats).coerceAtMost(p.duration)
         if (end <= start) return
         loopStart[index] = start
