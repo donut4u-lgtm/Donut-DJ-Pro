@@ -1315,14 +1315,18 @@ class MainActivity : AppCompatActivity() {
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
         })
+        val samplerPrefs = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
+        val savedSamplerVolume = samplerPrefs.getInt("master_volume", 85).coerceIn(0, 100)
         samplerVolumeRow.addView(SeekBar(this).apply {
             max = 100
-            progress = 85
+            progress = savedSamplerVolume
             progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(0, 220, 255))
             thumbTintList = android.content.res.ColorStateList.valueOf(Color.rgb(0, 220, 255))
+            samplePlayers.forEach { it?.volume = savedSamplerVolume / 100f }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
                     samplePlayers.forEach { it?.volume = value / 100f }
+                    if (fromUser) samplerPrefs.edit().putInt("master_volume", value).apply()
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
                 override fun onStopTrackingTouch(bar: SeekBar?) {}
