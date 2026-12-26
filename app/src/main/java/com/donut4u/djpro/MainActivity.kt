@@ -40,6 +40,9 @@ class MainActivity : AppCompatActivity() {
     private val loopEnd = longArrayOf(-1L, -1L)
     private val loopActive = booleanArrayOf(false, false)
     private val bpm = floatArrayOf(120f, 120f)
+    private val tapHistory = Array(2) { LongArray(4) }
+    private val tapCounts = IntArray(2)
+    private val eqKilled = Array(2) { BooleanArray(3) }
     private val eq = arrayOfNulls<Equalizer>(2)
     private val bass = arrayOfNulls<BassBoost>(2)
     private val reverb = arrayOfNulls<PresetReverb>(2)
@@ -417,7 +420,8 @@ class MainActivity : AppCompatActivity() {
                 if (!focused) bpm[index] = text.toString().toFloatOrNull()?.coerceIn(60f, 200f) ?: 120f
             }
         }, LinearLayout.LayoutParams(0, dp(38), 1f))
-        bpmRow.addView(djButton("SYNC", accent) {
+        bpmRow.addView(djButton("TAP BPM", accent) { tapTempo(index) })
+        bpmRow.addView(djButton("TEMPO MATCH", accent) {
             val ratio = (bpm[1 - index] / bpm[index]).coerceIn(0.5f, 2f)
             player.playbackParameters = PlaybackParameters(ratio)
         })
@@ -474,12 +478,27 @@ class MainActivity : AppCompatActivity() {
                     progressTintList = android.content.res.ColorStateList.valueOf(accent)
                     thumbTintList = android.content.res.ColorStateList.valueOf(accent)
                     setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                        override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) { setEqBand(index, bandIndex, value - 100) }
+                        override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                            if (fromUser) {
+                                eqKilled[index][bandIndex] = false
+                                setEqBand(index, bandIndex, value - 100)
+                            }
+                        }
                         override fun onStartTrackingTouch(bar: SeekBar?) {}
                         override fun onStopTrackingTouch(bar: SeekBar?) {}
                     })
                 })
+                addView(djButton(name + " KILL", accent) {
+                    eqKilled[index][bandIndex] = !eqKilled[index][bandIndex]
+                    setEqBand(index, bandIndex, if (eqKilled[index][bandIndex]) -100 else 0)
+                })
             }
+            addView(djButton("RESET 3-BAND EQ", Color.WHITE) {
+                for (band in 0..2) {
+                    eqKilled[index][band] = false
+                    setEqBand(index, band, 0)
+                }
+            })
             addView(djButton("BASS BOOST", accent) { toggleBass(index) })
             addView(djButton("REVERB", accent) { toggleReverb(index) })
         }
@@ -684,6 +703,22 @@ class MainActivity : AppCompatActivity() {
             }
             root.addView(row)
         }
+    }
+
+    private fun tapTempo(index: Int) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val previous = tapHistory[index][tapCounts[index] % 4]
+        if (previous > 0L) {
+            val interval = now - previous
+            if (interval in 300L..1500L) {
+                val valid = tapHistory[index].filter { it > 0L }.map { now - it }.filter { it in 300L..1500L }
+                val average = if (valid.isNotEmpty()) valid.average() else interval.toDouble()
+                bpm[index] = (60000.0 / average).toFloat().coerceIn(60f, 200f)
+                Toast.makeText(this, "Deck " + if (index == 0) "A" else "B" + " tempo: " + bpm[index].toInt() + " BPM", Toast.LENGTH_SHORT).show()
+            }
+        }
+        tapHistory[index][tapCounts[index] % 4] = now
+        tapCounts[index]++
     }
 
     private fun setBeatLoop(index: Int, beats: Int) {
