@@ -146,7 +146,7 @@ internal object AudioWaveformDecoder {
             }
             if (sampleCounter > 0) sampledPeaks.add(bucketPeak)
             if (sampledPeaks.isEmpty()) throw IllegalStateException("Decoder returned no PCM samples")
-            val output = FloatArray(1200)
+            val output = FloatArray(4800)
             for (i in output.indices) {
                 val start = i * sampledPeaks.size / output.size
                 val end = max(start + 1, (i + 1) * sampledPeaks.size / output.size).coerceAtMost(sampledPeaks.size)
