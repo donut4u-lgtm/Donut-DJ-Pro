@@ -78,8 +78,24 @@ internal object AudioWaveformDecoder {
             var outputDone = false
             var outputFormat = selectedFormat
             var sampleCounter = 0
+            var samplesPerBucket = 1024
             var bucketPeak = 0f
             var idleLoops = 0
+
+            fun updateBucketSize(format: MediaFormat) {
+                val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION))
+                    format.getLong(MediaFormat.KEY_DURATION) else 0L
+                val sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE))
+                    format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 0
+                val channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT))
+                    format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1) else 2
+                if (durationUs > 0L && sampleRate > 0) {
+                    val totalValues = durationUs.toDouble() * sampleRate * channels / 1_000_000.0
+                    samplesPerBucket = kotlin.math.ceil(totalValues / 12000.0)
+                        .toInt().coerceAtLeast(1024)
+                }
+            }
+            updateBucketSize(selectedFormat)
             while (!outputDone && idleLoops < 2000) {
                 var madeProgress = false
                 if (!inputDone) {
@@ -102,6 +118,7 @@ internal object AudioWaveformDecoder {
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         outputFormat = codec.outputFormat
+                        updateBucketSize(outputFormat)
                         madeProgress = true
                     }
                     else -> if (outputIndex >= 0) {
@@ -117,7 +134,7 @@ internal object AudioWaveformDecoder {
                                 while (floats.hasRemaining()) {
                                     bucketPeak = max(bucketPeak, abs(floats.get()).coerceAtMost(1f))
                                     sampleCounter++
-                                    if (sampleCounter >= 1024) {
+                                    if (sampleCounter >= samplesPerBucket) {
                                         sampledPeaks.add(bucketPeak)
                                         bucketPeak = 0f
                                         sampleCounter = 0
@@ -128,7 +145,7 @@ internal object AudioWaveformDecoder {
                                 while (shorts.hasRemaining()) {
                                     bucketPeak = max(bucketPeak, abs(shorts.get().toInt() / 32768f))
                                     sampleCounter++
-                                    if (sampleCounter >= 1024) {
+                                    if (sampleCounter >= samplesPerBucket) {
                                         sampledPeaks.add(bucketPeak)
                                         bucketPeak = 0f
                                         sampleCounter = 0
