@@ -8,6 +8,7 @@ import android.media.MediaMetadataRetriever
 import android.media.audiofx.Equalizer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.PresetReverb
+import android.media.audiofx.Virtualizer
 import java.util.concurrent.Executors
 import androidx.media3.common.PlaybackParameters
 import android.net.Uri
@@ -50,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private val eq = arrayOfNulls<Equalizer>(2)
     private val bass = arrayOfNulls<BassBoost>(2)
     private val reverb = arrayOfNulls<PresetReverb>(2)
+    private val virtualizer = arrayOfNulls<Virtualizer>(2)
     private val samplePlayers = arrayOfNulls<ExoPlayer>(8)
     private var sampleTarget = 0
     private val samplePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -545,6 +547,7 @@ class MainActivity : AppCompatActivity() {
             })
             addView(djButton("BASS BOOST", accent) { toggleBass(index) })
             addView(djButton("REVERB", accent) { toggleReverb(index) })
+            addView(djButton("STEREO WIDEN", accent) { toggleVirtualizer(index) })
         }
     }
 
@@ -657,9 +660,11 @@ class MainActivity : AppCompatActivity() {
             eq[index]?.release()
             bass[index]?.release()
             reverb[index]?.release()
+            virtualizer[index]?.release()
             eq[index] = Equalizer(0, sessionId).apply { enabled = true }
             bass[index] = BassBoost(0, sessionId).apply { enabled = false }
             reverb[index] = PresetReverb(0, sessionId).apply { preset = PresetReverb.PRESET_SMALLROOM; enabled = false }
+            virtualizer[index] = Virtualizer(0, sessionId).apply { enabled = false }
         } catch (_: Exception) {
             Toast.makeText(this, "Audio effects unavailable", Toast.LENGTH_SHORT).show()
         }
@@ -698,6 +703,20 @@ class MainActivity : AppCompatActivity() {
             fx.enabled = !fx.enabled
         } catch (_: Exception) {
             Toast.makeText(this, "Reverb unavailable", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun toggleVirtualizer(index: Int) {
+        try {
+            val fx = virtualizer[index] ?: return
+            if (!fx.strengthSupported) {
+                Toast.makeText(this, "Stereo widening unavailable on this device", Toast.LENGTH_SHORT).show()
+                return
+            }
+            fx.setStrength(if (fx.enabled) 0 else 650)
+            fx.enabled = !fx.enabled
+        } catch (_: Exception) {
+            Toast.makeText(this, "Stereo widening unavailable", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1037,6 +1056,7 @@ class MainActivity : AppCompatActivity() {
         eq.forEach { try { it?.release() } catch (_: Exception) {} }
         bass.forEach { try { it?.release() } catch (_: Exception) {} }
         reverb.forEach { try { it?.release() } catch (_: Exception) {} }
+        virtualizer.forEach { try { it?.release() } catch (_: Exception) {} }
         super.onDestroy()
     }
 }
