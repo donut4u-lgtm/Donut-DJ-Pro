@@ -342,7 +342,27 @@ internal class ScratchAudioDeck {
                 var inputDone = false
                 var outputDone = false
                 var outputFormat = format
+                var trackDurationUs = if (format.containsKey(MediaFormat.KEY_DURATION))
+                    format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(0L) else 0L
+                var maxPcmSamples = sampleRate * 2 * 60 * 12
+                val waveformPeaks = FloatArray(4800)
                 var idleLoops = 0
+
+                fun appendFrame(left: Short, right: Short, frameOffset: Int, presentationTimeUs: Long) {
+                    if (pcm.size + 2 <= maxPcmSamples) {
+                        pcm.add(left)
+                        pcm.add(right)
+                    }
+                    if (trackDurationUs > 0L) {
+                        val frameTimeUs = presentationTimeUs.coerceAtLeast(0L) +
+                            frameOffset.toLong() * 1_000_000L / sampleRate.coerceAtLeast(1)
+                        val bucket = ((frameTimeUs.toDouble() / trackDurationUs.toDouble()) *
+                            waveformPeaks.size).toInt().coerceIn(0, waveformPeaks.lastIndex)
+                        val peak = max(abs(left.toInt() / 32768f), abs(right.toInt() / 32768f))
+                        waveformPeaks[bucket] = max(waveformPeaks[bucket], peak)
+                    }
+                }
+
                 while (!outputDone && idleLoops < 2500) {
                     var progress = false
                     if (!inputDone) {
@@ -367,6 +387,10 @@ internal class ScratchAudioDeck {
                             outputFormat = codec.outputFormat
                             sampleRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                             channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                            maxPcmSamples = sampleRate * 2 * 60 * 12
+                            if (outputFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                                trackDurationUs = outputFormat.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(trackDurationUs)
+                            }
                             progress = true
                         }
                         else -> if (outputIndex >= 0) {
@@ -378,13 +402,14 @@ internal class ScratchAudioDeck {
                                 val encoding = if (outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
                                     outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                                 val pcmBuffer = buffer.slice().order(java.nio.ByteOrder.nativeOrder())
+                                var frameOffset = 0
                                 if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
                                     val floats = pcmBuffer.asFloatBuffer()
                                     while (floats.remaining() >= channels) {
                                         val left = toShort(floats.get())
                                         val right = if (channels > 1) toShort(floats.get()) else left
                                         for (channel in 2 until channels) floats.get()
-                                        pcm.add(left); pcm.add(right)
+                                        appendFrame(left, right, frameOffset++, info.presentationTimeUs)
                                     }
                                 } else {
                                     val shorts = pcmBuffer.asShortBuffer()
@@ -392,7 +417,7 @@ internal class ScratchAudioDeck {
                                         val left = shorts.get()
                                         val right = if (channels > 1) shorts.get() else left
                                         for (channel in 2 until channels) shorts.get()
-                                        pcm.add(left); pcm.add(right)
+                                        appendFrame(left, right, frameOffset++, info.presentationTimeUs)
                                     }
                                 }
                             }
@@ -402,21 +427,24 @@ internal class ScratchAudioDeck {
                         }
                     }
                     idleLoops = if (progress) 0 else idleLoops + 1
-                    if (pcm.size >= sampleRate * 2 * 60 * 12) break
                 }
                 val samples = pcm.toArray()
                 if (samples.size < 2048) return null
-                val frames = samples.size / 2
                 val waveform = FloatArray(4800)
-                for (bucket in waveform.indices) {
-                    val start = bucket * frames / waveform.size
-                    val end = max(start + 1, (bucket + 1) * frames / waveform.size).coerceAtMost(frames)
-                    var peak = 0f
-                    for (frame in start until end) {
-                        peak = max(peak, abs(samples[frame * 2].toInt() / 32768f))
-                        peak = max(peak, abs(samples[frame * 2 + 1].toInt() / 32768f))
+                if (trackDurationUs > 0L && waveformPeaks.any { it > 0f }) {
+                    for (i in waveform.indices) waveform[i] = waveformPeaks[i]
+                } else {
+                    val frames = samples.size / 2
+                    for (bucket in waveform.indices) {
+                        val start = bucket * frames / waveform.size
+                        val end = max(start + 1, (bucket + 1) * frames / waveform.size).coerceAtMost(frames)
+                        var peak = 0f
+                        for (frame in start until end) {
+                            peak = max(peak, abs(samples[frame * 2].toInt() / 32768f))
+                            peak = max(peak, abs(samples[frame * 2 + 1].toInt() / 32768f))
+                        }
+                        waveform[bucket] = peak
                     }
-                    waveform[bucket] = peak
                 }
                 return ScratchAudioData(samples, sampleRate, waveform)
             } catch (_: Exception) {
