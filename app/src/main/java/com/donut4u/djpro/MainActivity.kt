@@ -36,6 +36,10 @@ import kotlin.math.sin
 
 class MainActivity : AppCompatActivity() {
     private var recording = false
+    private val recordAudioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) requestMixCaptureConsent()
+        else Toast.makeText(this, "Audio recording permission is required to capture the live mix", Toast.LENGTH_LONG).show()
+    }
     private val mixCaptureLauncher = registerForActivityResult(StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK && result.data != null) {
             val serviceIntent = Intent(this, MixRecordingService::class.java).apply {
@@ -221,6 +225,11 @@ class MainActivity : AppCompatActivity() {
         applyVolumes()
     }
 
+    private fun requestMixCaptureConsent() {
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mixCaptureLauncher.launch(manager.createScreenCaptureIntent())
+    }
+
     private fun buildCenterMixer(): LinearLayout {
         val mixer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -297,8 +306,11 @@ class MainActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT < 29) {
                 Toast.makeText(this, "Mix recording requires Android 10 or newer", Toast.LENGTH_LONG).show()
             } else if (!recording) {
-                val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                mixCaptureLauncher.launch(manager.createScreenCaptureIntent())
+                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    recordAudioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                } else {
+                    requestMixCaptureConsent()
+                }
             } else {
                 startService(Intent(this, MixRecordingService::class.java).apply {
                     action = MixRecordingService.ACTION_STOP
