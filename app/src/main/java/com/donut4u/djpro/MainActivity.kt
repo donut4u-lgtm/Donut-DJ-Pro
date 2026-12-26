@@ -43,6 +43,8 @@ class MainActivity : AppCompatActivity() {
     private val cueA = LongArray(8)
     private val cueB = LongArray(8)
     private val cuePosition = LongArray(2)
+    private val scratchEcho = BooleanArray(2)
+    private val scratchFlanger = BooleanArray(2)
     private var equalPowerCrossfade = true
     private val loopStart = longArrayOf(-1L, -1L)
     private val loopEnd = longArrayOf(-1L, -1L)
@@ -359,6 +361,24 @@ class MainActivity : AppCompatActivity() {
             cuePosition[index] = player.currentPosition.coerceAtLeast(0L)
             Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
                 " cue point saved at " + clock(cuePosition[index]), Toast.LENGTH_SHORT).show()
+        })
+        panel.addView(TextView(this).apply {
+            text = "JOG SCRATCH FX"
+            textSize = 8f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(accent)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, 0)
+        })
+        panel.addView(djButton("SCRATCH ECHO: OFF", accent) {
+            scratchEcho[index] = !scratchEcho[index]
+            scratchDecks[index].setEchoEnabled(scratchEcho[index])
+            (it as Button).text = "SCRATCH ECHO: " + if (scratchEcho[index]) "ON" else "OFF"
+        })
+        panel.addView(djButton("SCRATCH FLANGER: OFF", accent) {
+            scratchFlanger[index] = !scratchFlanger[index]
+            scratchDecks[index].setFlangerEnabled(scratchFlanger[index])
+            (it as Button).text = "SCRATCH FLANGER: " + if (scratchFlanger[index]) "ON" else "OFF"
         })
         val cuePoints = if (index == 0) cueA else cueB
         for (rowIndex in 0..1) {
