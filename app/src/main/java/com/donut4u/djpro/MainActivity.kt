@@ -83,7 +83,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         deckA = ExoPlayer.Builder(this).build()
         deckB = ExoPlayer.Builder(this).build()
-        for (i in samplePlayers.indices) samplePlayers[i] = ExoPlayer.Builder(this).build()
+        for (i in samplePlayers.indices) samplePlayers[i] = ExoPlayer.Builder(this).build().apply { volume = 0.85f }
         buildScreen()
         handler.post(progressTick)
     }
@@ -620,8 +620,10 @@ class MainActivity : AppCompatActivity() {
                 if (!isFinishing && !isDestroyed && waveformGeneration[index] == generation) {
                     waveformData[index] = peaks
                     root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(peaks, if (peaks == null) "WAVEFORM UNAVAILABLE" else "AUDIO WAVEFORM")
-                    val detected = if (peaks != null && trackDurationMs[index] > 0L)
-                        AudioWaveformDecoder.estimateBpm(peaks, trackDurationMs[index]) else null
+                    val durationForAnalysis = if (trackDurationMs[index] > 0L) trackDurationMs[index]
+                        else player(index).duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
+                    val detected = if (peaks != null && durationForAnalysis > 0L)
+                        AudioWaveformDecoder.estimateBpm(peaks, durationForAnalysis) else null
                     if (detected != null) updateDetectedBpm(index, detected)
                     else Toast.makeText(this, "Waveform ready; BPM could not be estimated reliably", Toast.LENGTH_LONG).show()
                 }
