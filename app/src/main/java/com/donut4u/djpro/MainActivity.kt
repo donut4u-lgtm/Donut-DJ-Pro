@@ -370,16 +370,20 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(5), 0, 0)
         })
-        panel.addView(djButton("SCRATCH ECHO: OFF", accent) {
+        lateinit var echoButton: Button
+        echoButton = djButton("SCRATCH ECHO: OFF", accent) {
             scratchEcho[index] = !scratchEcho[index]
             scratchDecks[index].setEchoEnabled(scratchEcho[index])
-            (it as Button).text = "SCRATCH ECHO: " + if (scratchEcho[index]) "ON" else "OFF"
-        })
-        panel.addView(djButton("SCRATCH FLANGER: OFF", accent) {
+            echoButton.text = "SCRATCH ECHO: " + if (scratchEcho[index]) "ON" else "OFF"
+        }
+        panel.addView(echoButton)
+        lateinit var flangerButton: Button
+        flangerButton = djButton("SCRATCH FLANGER: OFF", accent) {
             scratchFlanger[index] = !scratchFlanger[index]
             scratchDecks[index].setFlangerEnabled(scratchFlanger[index])
-            (it as Button).text = "SCRATCH FLANGER: " + if (scratchFlanger[index]) "ON" else "OFF"
-        })
+            flangerButton.text = "SCRATCH FLANGER: " + if (scratchFlanger[index]) "ON" else "OFF"
+        }
+        panel.addView(flangerButton)
         val cuePoints = if (index == 0) cueA else cueB
         for (rowIndex in 0..1) {
             val cueRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
