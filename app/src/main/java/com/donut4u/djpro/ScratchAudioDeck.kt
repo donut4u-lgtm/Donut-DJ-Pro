@@ -4,6 +4,10 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.audiofx.Equalizer
+import android.media.audiofx.BassBoost
+import android.media.audiofx.PresetReverb
+import android.media.audiofx.Virtualizer
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -36,6 +40,110 @@ internal class ScratchAudioDeck {
     @Volatile private var running = false
     @Volatile private var outputTrack: AudioTrack? = null
     private var renderThread: Thread? = null
+    private var scratchEqualizer: Equalizer? = null
+    private var scratchBass: BassBoost? = null
+    private var scratchReverb: PresetReverb? = null
+    private var scratchVirtualizer: Virtualizer? = null
+    private val eqLevels = IntArray(3)
+    private val eqKilled = BooleanArray(3)
+    private var bassEnabled = false
+    private var reverbPreset: Short = PresetReverb.PRESET_SMALLROOM
+    private var reverbEnabled = false
+    private var virtualizerEnabled = false
+
+    fun setEqBand(index: Int, level: Int, killed: Boolean) {
+        if (index !in 0..2) return
+        eqLevels[index] = level.coerceIn(-100, 100)
+        eqKilled[index] = killed
+        applyScratchEqualizer()
+    }
+
+    fun setBassEnabled(enabled: Boolean) {
+        bassEnabled = enabled
+        try {
+            scratchBass?.let {
+                it.setStrength(if (enabled) 850 else 0)
+                it.enabled = enabled
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun setReverb(preset: Short, enabled: Boolean) {
+        reverbPreset = preset
+        reverbEnabled = enabled
+        try {
+            scratchReverb?.let {
+                it.preset = preset
+                it.enabled = enabled
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun setVirtualizerEnabled(enabled: Boolean) {
+        virtualizerEnabled = enabled
+        try {
+            scratchVirtualizer?.let {
+                if (it.strengthSupported) it.setStrength(if (enabled) 650 else 0)
+                it.enabled = enabled && it.strengthSupported
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun attachScratchEffects(sessionId: Int) {
+        releaseScratchEffects()
+        try {
+            scratchEqualizer = Equalizer(0, sessionId).apply { enabled = true }
+            applyScratchEqualizer()
+        } catch (_: Exception) {}
+        try {
+            scratchBass = BassBoost(0, sessionId).apply {
+                setStrength(if (bassEnabled) 850 else 0)
+                enabled = bassEnabled
+            }
+        } catch (_: Exception) {}
+        try {
+            scratchReverb = PresetReverb(0, sessionId).apply {
+                preset = reverbPreset
+                enabled = reverbEnabled
+            }
+        } catch (_: Exception) {}
+        try {
+            scratchVirtualizer = Virtualizer(0, sessionId).apply {
+                if (strengthSupported) setStrength(if (virtualizerEnabled) 650 else 0)
+                enabled = virtualizerEnabled && strengthSupported
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun applyScratchEqualizer() {
+        val effect = scratchEqualizer ?: return
+        try {
+            if (effect.numberOfBands < 1) return
+            for (i in 0..2) {
+                val targetHz = when (i) { 0 -> 120; 1 -> 1000; else -> 8000 }
+                var chosen: Short = 0
+                var best = Int.MAX_VALUE
+                for (band in 0 until effect.numberOfBands) {
+                    val distance = kotlin.math.abs(effect.getCenterFreq(band.toShort()) / 1000 - targetHz)
+                    if (distance < best) { best = distance; chosen = band.toShort() }
+                }
+                val effective = if (eqKilled[i]) -100 else eqLevels[i]
+                val range = effect.bandLevelRange
+                effect.setBandLevel(chosen, (effective * 12).coerceIn(range[0].toInt(), range[1].toInt()).toShort())
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseScratchEffects() {
+        try { scratchEqualizer?.release() } catch (_: Exception) {}
+        try { scratchBass?.release() } catch (_: Exception) {}
+        try { scratchReverb?.release() } catch (_: Exception) {}
+        try { scratchVirtualizer?.release() } catch (_: Exception) {}
+        scratchEqualizer = null
+        scratchBass = null
+        scratchReverb = null
+        scratchVirtualizer = null
+    }
 
     fun setAudio(data: ScratchAudioData?) {
         stopScratch()
@@ -88,6 +196,7 @@ internal class ScratchAudioDeck {
         rate = 0f
         lastRateUpdate = SystemClock.elapsedRealtime()
         outputTrack = track
+        attachScratchEffects(track.audioSessionId)
         running = true
         try {
             track.play()
@@ -176,6 +285,7 @@ internal class ScratchAudioDeck {
         rate = 0f
         val track = outputTrack
         outputTrack = null
+        releaseScratchEffects()
         try { track?.pause() } catch (_: Exception) {}
         try { track?.flush() } catch (_: Exception) {}
         try { track?.stop() } catch (_: Exception) {}
