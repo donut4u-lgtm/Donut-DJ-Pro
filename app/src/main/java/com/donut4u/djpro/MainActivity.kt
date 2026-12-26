@@ -42,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private var gainB: SeekBar? = null
     private val cueA = LongArray(8)
     private val cueB = LongArray(8)
+    private val cuePosition = LongArray(2)
     private var equalPowerCrossfade = true
     private val loopStart = longArrayOf(-1L, -1L)
     private val loopEnd = longArrayOf(-1L, -1L)
@@ -347,12 +348,17 @@ class MainActivity : AppCompatActivity() {
             if (index == 0) pickA.launch(arrayOf("audio/*")) else pickB.launch(arrayOf("audio/*"))
         })
         val transport = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        transport.addView(djButton("CUE", accent) { player.pause(); player.seekTo(0) }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        transport.addView(djButton("CUE", accent) { player.pause(); player.seekTo(cuePosition[index]) }, LinearLayout.LayoutParams(0, dp(42), 1f))
         transport.addView(djButton("▶", Color.WHITE) {
             if (player.isPlaying) player.pause() else player.play()
         }, LinearLayout.LayoutParams(0, dp(42), 1.25f))
         transport.addView(djButton("STOP", accent) { player.pause(); player.seekTo(0) }, LinearLayout.LayoutParams(0, dp(42), 1f))
         panel.addView(transport)
+        panel.addView(djButton("SET CUE POINT", accent) {
+            cuePosition[index] = player.currentPosition.coerceAtLeast(0L)
+            Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
+                " cue point saved at " + clock(cuePosition[index]), Toast.LENGTH_SHORT).show()
+        })
         val cuePoints = if (index == 0) cueA else cueB
         for (rowIndex in 0..1) {
             val cueRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
