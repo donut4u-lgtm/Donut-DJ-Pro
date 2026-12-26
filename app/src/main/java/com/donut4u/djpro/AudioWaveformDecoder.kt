@@ -31,16 +31,17 @@ internal object AudioWaveformDecoder {
                     break
                 }
             }
-            require(audioTrack >= 0 && format != null) { "No decodable audio track" }
+            require(audioTrack >= 0) { "No decodable audio track" }
+            val selectedFormat = format ?: throw IllegalStateException("Audio format unavailable")
             extractor.selectTrack(audioTrack)
-            val mime = format.getString(MediaFormat.KEY_MIME)!!
+            val mime = selectedFormat.getString(MediaFormat.KEY_MIME)!!
             codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(format, null, null, 0)
+            codec.configure(selectedFormat, null, null, 0)
             codec.start()
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
-            var outputFormat = format
+            var outputFormat = selectedFormat
             var sampleCounter = 0
             var bucketPeak = 0f
             var idleLoops = 0
