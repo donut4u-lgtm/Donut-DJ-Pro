@@ -232,11 +232,13 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.rgb(0, 224, 190))
             gravity = Gravity.CENTER
         })
-        mixer.addView(djButton("CROSSFADER: EQUAL POWER", Color.rgb(190, 205, 225)) {
+        lateinit var curveButton: Button
+        curveButton = djButton("CROSSFADER: EQUAL POWER", Color.rgb(190, 205, 225)) {
             equalPowerCrossfade = !equalPowerCrossfade
-            (it as? Button)?.text = "CROSSFADER: " + if (equalPowerCrossfade) "EQUAL POWER" else "LINEAR"
+            curveButton.text = "CROSSFADER: " + if (equalPowerCrossfade) "EQUAL POWER" else "LINEAR"
             applyVolumes()
-        })
+        }
+        mixer.addView(curveButton)
         mixer.addView(djButton("CENTER CROSSFADER", Color.WHITE) {
             crossfader.progress = 50
             applyVolumes()
