@@ -43,7 +43,7 @@ class MainActivity : AppCompatActivity() {
     private val eq = arrayOfNulls<Equalizer>(2)
     private val bass = arrayOfNulls<BassBoost>(2)
     private val reverb = arrayOfNulls<PresetReverb>(2)
-    private val samplePlayers = arrayOfNulls<ExoPlayer>(4)
+    private val samplePlayers = arrayOfNulls<ExoPlayer>(8)
     private var sampleTarget = 0
     private val samplePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
@@ -645,22 +645,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addSamplerSection() {
-        root.addView(sectionTitle("4-PAD SAMPLER"))
+        root.addView(sectionTitle("8-PAD PERFORMANCE SAMPLER"))
         for (rowIndex in 0..1) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (column in 0..1) {
-                val padIndex = rowIndex * 2 + column
-                val accent = if (padIndex % 2 == 0) Color.rgb(0, 220, 255) else Color.rgb(255, 75, 180)
+            for (column in 0..3) {
+                val padIndex = rowIndex * 4 + column
+                val accent = when (padIndex % 4) {
+                    0 -> Color.rgb(0, 220, 255)
+                    1 -> Color.rgb(255, 75, 180)
+                    2 -> Color.rgb(255, 185, 65)
+                    else -> Color.rgb(151, 125, 255)
+                }
                 val pad = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
-                    setBackgroundColor(Color.rgb(22, 30, 44))
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    background = panelBackground(Color.rgb(22, 30, 44), dp(8).toFloat())
                 }
-                pad.addView(djButton("LOAD PAD " + (padIndex + 1), accent) {
+                pad.addView(djButton("LOAD " + (padIndex + 1), accent) {
                     sampleTarget = padIndex
                     samplePicker.launch(arrayOf("audio/*"))
                 })
-                pad.addView(djButton("PLAY PAD " + (padIndex + 1), accent) {
+                pad.addView(djButton("▶ PAD " + (padIndex + 1), accent) {
                     val sample = samplePlayers[padIndex]
                     if (sample != null && sample.mediaItemCount > 0) {
                         sample.seekTo(0)
@@ -669,8 +674,12 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, "Load a sample first", Toast.LENGTH_SHORT).show()
                     }
                 })
+                pad.addView(djButton("STOP", Color.LTGRAY) {
+                    samplePlayers[padIndex]?.pause()
+                    samplePlayers[padIndex]?.seekTo(0)
+                })
                 row.addView(pad, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                    if (column == 0) rightMargin = dp(4) else leftMargin = dp(4)
+                    if (column > 0) leftMargin = dp(3)
                 })
             }
             root.addView(row)
