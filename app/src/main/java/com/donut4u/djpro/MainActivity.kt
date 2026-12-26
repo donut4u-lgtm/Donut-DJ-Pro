@@ -837,6 +837,32 @@ class MainActivity : AppCompatActivity() {
 
     private fun addSamplerSection() {
         root.addView(sectionTitle("8-PAD PERFORMANCE SAMPLER"))
+        val samplerVolumeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = panelBackground(Color.rgb(17, 22, 31), dp(8).toFloat())
+        }
+        samplerVolumeRow.addView(TextView(this).apply {
+            text = "SAMPLER LEVEL"
+            textSize = 9f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+        })
+        samplerVolumeRow.addView(SeekBar(this).apply {
+            max = 100
+            progress = 85
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(0, 220, 255))
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.rgb(0, 220, 255))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    samplePlayers.forEach { it?.volume = value / 100f }
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }, LinearLayout.LayoutParams(0, dp(34), 1f))
+        root.addView(samplerVolumeRow)
         for (rowIndex in 0..1) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (column in 0..3) {
