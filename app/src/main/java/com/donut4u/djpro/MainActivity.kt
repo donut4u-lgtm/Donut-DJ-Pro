@@ -87,6 +87,7 @@ class MainActivity : AppCompatActivity() {
     private val bass = arrayOfNulls<BassBoost>(2)
     private val reverb = arrayOfNulls<PresetReverb>(2)
     private val virtualizer = arrayOfNulls<Virtualizer>(2)
+    private val audioEffectListeners = arrayOfNulls<androidx.media3.common.Player.Listener>(2)
     private val reverbPresetIndex = IntArray(2) { -1 }
     private val samplePlayers = arrayOfNulls<ExoPlayer>(8)
     private var sampleTarget = 0
@@ -756,11 +757,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        p.addListener(object : androidx.media3.common.Player.Listener {
+        audioEffectListeners[index]?.let { p.removeListener(it) }
+        val effectListener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == androidx.media3.common.Player.STATE_READY) attachAudioEffects(index, p.audioSessionId)
+                if (playbackState == androidx.media3.common.Player.STATE_READY) {
+                    attachAudioEffects(index, p.audioSessionId)
+                }
             }
-        })
+        }
+        audioEffectListeners[index] = effectListener
+        p.addListener(effectListener)
         root.findViewWithTag<TextView>("track_" + index)?.text = title
         root.findViewWithTag<TextView>("overview_track_" + index)?.text = title + "  •  " + artist
         Toast.makeText(this, "Loaded " + title + " on Deck " + (if (index == 0) "A" else "B"), Toast.LENGTH_SHORT).show()
@@ -1395,6 +1401,8 @@ class MainActivity : AppCompatActivity() {
         waveformGeneration[1]++
         waveformExecutor.shutdownNow()
         scratchDecks.forEach { it.release() }
+        audioEffectListeners[0]?.let { deckA.removeListener(it) }
+        audioEffectListeners[1]?.let { deckB.removeListener(it) }
         deckA.release()
         deckB.release()
         samplePlayers.forEach { it?.release() }
