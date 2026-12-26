@@ -52,6 +52,8 @@ class MainActivity : AppCompatActivity() {
     private val tapIntervals = Array(2) { LongArray(4) }
     private val tapCounts = IntArray(2)
     private val eqKilled = Array(2) { BooleanArray(3) }
+    private val eqGain = Array(2) { IntArray(3) }
+    private val filterSweep = IntArray(2)
     private val eq = arrayOfNulls<Equalizer>(2)
     private val bass = arrayOfNulls<BassBoost>(2)
     private val reverb = arrayOfNulls<PresetReverb>(2)
@@ -553,6 +555,26 @@ class MainActivity : AppCompatActivity() {
                     setEqBand(index, band, 0)
                 }
             })
+            addView(TextView(this@MainActivity).apply {
+                text = "FILTER SWEEP • EQ"
+                textSize = 8f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(Color.rgb(157, 171, 190))
+            })
+            addView(SeekBar(this@MainActivity).apply {
+                max = 200
+                progress = 100
+                progressTintList = android.content.res.ColorStateList.valueOf(accent)
+                thumbTintList = android.content.res.ColorStateList.valueOf(accent)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                        if (fromUser) setFilterSweep(index, value - 100)
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) {}
+                    override fun onStopTrackingTouch(bar: SeekBar?) {}
+                })
+            })
+            addView(djButton("RESET FILTER", Color.WHITE) { setFilterSweep(index, 0) })
             addView(djButton("BASS BOOST", accent) { toggleBass(index) })
             addView(djButton("REVERB PRESET", accent) { cycleReverb(index) })
             addView(djButton("STEREO WIDEN", accent) { toggleVirtualizer(index) })
@@ -692,6 +714,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setEqBand(index: Int, bandIndex: Int, value: Int) {
+        eqGain[index][bandIndex] = value.coerceIn(-100, 100)
+        applyEffectiveEqBand(index, bandIndex)
+    }
+
+    private fun setFilterSweep(index: Int, value: Int) {
+        filterSweep[index] = value.coerceIn(-100, 100)
+        for (band in 0..2) applyEffectiveEqBand(index, band)
+    }
+
+    private fun applyEffectiveEqBand(index: Int, bandIndex: Int) {
         val effect = eq[index] ?: return
         try {
             if (effect.numberOfBands < 1) return
@@ -703,8 +735,17 @@ class MainActivity : AppCompatActivity() {
                 val distance = kotlin.math.abs(centerHz - targetHz)
                 if (distance < best) { best = distance; chosen = band.toShort() }
             }
+            val sweep = filterSweep[index]
+            val offset = when {
+                sweep < 0 && bandIndex == 2 -> sweep
+                sweep < 0 && bandIndex == 1 -> sweep / 2
+                sweep > 0 && bandIndex == 0 -> -sweep
+                sweep > 0 && bandIndex == 1 -> -sweep / 2
+                else -> 0
+            }
+            val effective = if (eqKilled[index][bandIndex]) -100 else (eqGain[index][bandIndex] + offset).coerceIn(-100, 100)
             val range = effect.bandLevelRange
-            effect.setBandLevel(chosen, (value * 12).coerceIn(range[0].toInt(), range[1].toInt()).toShort())
+            effect.setBandLevel(chosen, (effective * 12).coerceIn(range[0].toInt(), range[1].toInt()).toShort())
         } catch (_: Exception) {}
     }
 
