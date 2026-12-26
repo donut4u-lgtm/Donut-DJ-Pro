@@ -92,7 +92,9 @@ class MainActivity : AppCompatActivity() {
     private val samplePlayers = arrayOfNulls<ExoPlayer>(8)
     private var sampleTarget = 0
     private var pendingLibraryDeck = 0
-    private data class LibraryTrack(val title: String, val artist: String, val uri: Uri)
+    private data class LibraryTrack(val title: String, val artist: String, val uri: Uri) {
+        override fun toString(): String = title + "  —  " + artist
+    }
     private val samplePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
             try { contentResolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
@@ -1036,7 +1038,6 @@ class MainActivity : AppCompatActivity() {
             if (deck == 0) pickA.launch(arrayOf("audio/*")) else pickB.launch(arrayOf("audio/*"))
             return
         }
-        val labels = tracks.map { it.title + "  —  " + it.artist }
         val search = EditText(this).apply {
             hint = "Search title or artist…"
             setSingleLine(true)
@@ -1051,7 +1052,7 @@ class MainActivity : AppCompatActivity() {
             dividerHeight = dp(1)
             isFastScrollEnabled = true
         }
-        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, tracks)
         list.adapter = adapter
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1065,11 +1066,10 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("CANCEL", null)
             .create()
         list.setOnItemClickListener { _, _, position, _ ->
-            val chosenLabel = adapter.getItem(position)
-            val originalIndex = labels.indexOf(chosenLabel)
-            if (originalIndex >= 0) {
+            val chosenTrack = adapter.getItem(position)
+            if (chosenTrack != null) {
                 dialog.dismiss()
-                loadTrack(deck, tracks[originalIndex].uri)
+                loadTrack(deck, chosenTrack.uri)
             }
         }
         search.addTextChangedListener(object : android.text.TextWatcher {
