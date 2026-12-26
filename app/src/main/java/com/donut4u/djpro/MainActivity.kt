@@ -100,6 +100,8 @@ class MainActivity : AppCompatActivity() {
     private val samplePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
             try { contentResolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
+                .edit().putString("pad_" + sampleTarget, it.toString()).apply()
             samplePlayers[sampleTarget]?.setMediaItem(MediaItem.fromUri(it))
             samplePlayers[sampleTarget]?.prepare()
         }
@@ -140,7 +142,21 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         deckA = ExoPlayer.Builder(this).build()
         deckB = ExoPlayer.Builder(this).build()
-        for (i in samplePlayers.indices) samplePlayers[i] = ExoPlayer.Builder(this).build().apply { volume = 0.85f }
+        val samplerMemory = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
+        for (i in samplePlayers.indices) {
+            samplePlayers[i] = ExoPlayer.Builder(this).build().apply { volume = 0.85f }
+            val savedUri = samplerMemory.getString("pad_" + i, null)
+            if (savedUri != null) {
+                try {
+                    val uri = Uri.parse(savedUri)
+                    contentResolver.openFileDescriptor(uri, "r")?.close()
+                    samplePlayers[i]?.setMediaItem(MediaItem.fromUri(uri))
+                    samplePlayers[i]?.prepare()
+                } catch (_: Exception) {
+                    samplerMemory.edit().remove("pad_" + i).apply()
+                }
+            }
+        }
         buildScreen()
         handler.post(progressTick)
     }
