@@ -393,6 +393,26 @@ class MainActivity : AppCompatActivity() {
             })
         }
         panel.addView(pitchRanges)
+        val nudgeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("NUDGE −" to 0.96f, "NUDGE +" to 1.04f).forEach { (label, factor) ->
+            val nudge = djButton(label, accent) {}
+            nudge.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        val base = 1f + ((pitchSeek.progress - 100) / 100f) * pitchRange[index]
+                        player.playbackParameters = PlaybackParameters((base * factor).coerceIn(0.5f, 1.5f))
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        applyPitch(index, pitchSeek.progress)
+                    }
+                }
+                true
+            }
+            nudgeRow.addView(nudge, LinearLayout.LayoutParams(0, dp(32), 1f).apply {
+                if (label == "NUDGE +") leftMargin = dp(3)
+            })
+        }
+        panel.addView(nudgeRow)
         val loopRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         loopRow.addView(djButton("LOOP IN", accent) {
             loopStart[index] = player.currentPosition; loopEnd[index] = -1L; loopActive[index] = false
