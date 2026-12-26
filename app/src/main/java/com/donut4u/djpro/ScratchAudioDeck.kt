@@ -1,0 +1,283 @@
+package com.donut4u.djpro
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import kotlin.math.abs
+import kotlin.math.max
+
+internal data class ScratchAudioData(
+    val pcm: ShortArray,
+    val sampleRate: Int,
+    val waveform: FloatArray
+)
+
+/**
+ * Low-latency, bidirectional PCM platter audio used only while the jog wheel is touched.
+ * Normal deck playback remains on Media3; the playhead is handed back to Media3 on release.
+ */
+internal class ScratchAudioDeck {
+    @Volatile private var audio: ScratchAudioData? = null
+    @Volatile private var cursorFrames = 0.0
+    @Volatile private var rate = 0f
+    @Volatile private var lastRateUpdate = 0L
+    @Volatile private var running = false
+    @Volatile private var outputTrack: AudioTrack? = null
+    private var renderThread: Thread? = null
+
+    fun setAudio(data: ScratchAudioData?) {
+        stopScratch()
+        audio = data
+    }
+
+    fun isReady(): Boolean = audio != null
+
+    fun startScratch(positionMs: Long): Boolean {
+        val data = audio ?: return false
+        stopScratch()
+        val minBuffer = AudioTrack.getMinBufferSize(
+            data.sampleRate,
+            AudioFormat.CHANNEL_OUT_STEREO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuffer <= 0) return false
+        val track = try {
+            val builder = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(data.sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build()
+                )
+                .setBufferSizeInBytes(max(minBuffer * 2, data.sampleRate / 5 * 4))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+            if (Build.VERSION.SDK_INT >= 26) builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            builder.build()
+        } catch (_: Exception) {
+            return false
+        }
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            track.release()
+            return false
+        }
+        cursorFrames = (positionMs.coerceAtLeast(0L) * data.sampleRate / 1000.0)
+            .coerceIn(0.0, (data.pcm.size / 2 - 1).coerceAtLeast(0).toDouble())
+        rate = 0f
+        lastRateUpdate = SystemClock.elapsedRealtime()
+        outputTrack = track
+        running = true
+        try {
+            track.play()
+        } catch (_: Exception) {
+            running = false
+            outputTrack = null
+            track.release()
+            return false
+        }
+        renderThread = Thread({
+            val buffer = ShortArray(256 * 2)
+            val frames = data.pcm.size / 2
+            while (running) {
+                val currentTrack = outputTrack ?: break
+                val currentRate = if (SystemClock.elapsedRealtime() - lastRateUpdate > 90L) 0f else rate
+                for (frame in 0 until 256) {
+                    val position = cursorFrames
+                    if (currentRate == 0f || position < 0.0 || position >= frames - 1) {
+                        buffer[frame * 2] = 0
+                        buffer[frame * 2 + 1] = 0
+                        if (position < 0.0) cursorFrames = 0.0
+                        if (position >= frames - 1) cursorFrames = (frames - 1).coerceAtLeast(0).toDouble()
+                    } else {
+                        val index = position.toInt()
+                        val fraction = (position - index).toFloat()
+                        val left0 = data.pcm[index * 2].toFloat()
+                        val right0 = data.pcm[index * 2 + 1].toFloat()
+                        val left1 = data.pcm[(index + 1) * 2].toFloat()
+                        val right1 = data.pcm[(index + 1) * 2 + 1].toFloat()
+                        buffer[frame * 2] = (left0 + (left1 - left0) * fraction).toInt().coerceIn(-32768, 32767).toShort()
+                        buffer[frame * 2 + 1] = (right0 + (right1 - right0) * fraction).toInt().coerceIn(-32768, 32767).toShort()
+                        cursorFrames = position + currentRate
+                    }
+                }
+                val written = currentTrack.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING)
+                if (written < 0) break
+            }
+        }, "DonutScratchAudio").apply { priority = Thread.MAX_PRIORITY }
+        renderThread?.start()
+        return true
+    }
+
+    fun setScratchRate(value: Float) {
+        rate = value.coerceIn(-4f, 4f)
+        lastRateUpdate = SystemClock.elapsedRealtime()
+    }
+
+    fun stopScratch(): Long {
+        val data = audio
+        val position = if (data != null && data.sampleRate > 0)
+            (cursorFrames * 1000.0 / data.sampleRate).toLong().coerceAtLeast(0L) else 0L
+        running = false
+        rate = 0f
+        val track = outputTrack
+        outputTrack = null
+        try { track?.pause() } catch (_: Exception) {}
+        try { track?.flush() } catch (_: Exception) {}
+        try { track?.stop() } catch (_: Exception) {}
+        try { track?.release() } catch (_: Exception) {}
+        try { renderThread?.join(120L) } catch (_: Exception) {}
+        renderThread = null
+        return position
+    }
+
+    fun release() {
+        stopScratch()
+        audio = null
+    }
+
+    companion object {
+        fun decode(context: Context, uri: Uri): ScratchAudioData? {
+            val extractor = MediaExtractor()
+            var codec: MediaCodec? = null
+            val pcm = ShortArrayBuilder()
+            var sampleRate = 44100
+            var channels = 2
+            try {
+                extractor.setDataSource(context, uri, null)
+                var selectedTrack = -1
+                var inputFormat: MediaFormat? = null
+                for (index in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(index)
+                    val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                    if (mime.startsWith("audio/")) {
+                        selectedTrack = index
+                        inputFormat = format
+                        break
+                    }
+                }
+                if (selectedTrack < 0) return null
+                val format = inputFormat ?: return null
+                extractor.selectTrack(selectedTrack)
+                sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+                codec.configure(format, null, null, 0)
+                codec.start()
+                val info = MediaCodec.BufferInfo()
+                var inputDone = false
+                var outputDone = false
+                var outputFormat = format
+                var idleLoops = 0
+                while (!outputDone && idleLoops < 2500) {
+                    var progress = false
+                    if (!inputDone) {
+                        val inputIndex = codec.dequeueInputBuffer(10000)
+                        if (inputIndex >= 0) {
+                            val input = codec.getInputBuffer(inputIndex) ?: continue
+                            input.clear()
+                            val size = extractor.readSampleData(input, 0)
+                            if (size < 0) {
+                                codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                codec.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                            progress = true
+                        }
+                    }
+                    when (val outputIndex = codec.dequeueOutputBuffer(info, 10000)) {
+                        MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                        MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            outputFormat = codec.outputFormat
+                            sampleRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                            progress = true
+                        }
+                        else -> if (outputIndex >= 0) {
+                            val buffer = codec.getOutputBuffer(outputIndex)
+                            if (buffer != null && info.size > 0 &&
+                                (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                                buffer.position(info.offset)
+                                buffer.limit(info.offset + info.size)
+                                val encoding = if (outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                                    outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
+                                val pcmBuffer = buffer.slice().order(java.nio.ByteOrder.nativeOrder())
+                                if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                                    val floats = pcmBuffer.asFloatBuffer()
+                                    while (floats.remaining() >= channels) {
+                                        val left = toShort(floats.get())
+                                        val right = if (channels > 1) toShort(floats.get()) else left
+                                        for (channel in 2 until channels) floats.get()
+                                        pcm.add(left); pcm.add(right)
+                                    }
+                                } else {
+                                    val shorts = pcmBuffer.asShortBuffer()
+                                    while (shorts.remaining() >= channels) {
+                                        val left = shorts.get()
+                                        val right = if (channels > 1) shorts.get() else left
+                                        for (channel in 2 until channels) shorts.get()
+                                        pcm.add(left); pcm.add(right)
+                                    }
+                                }
+                            }
+                            outputDone = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                            codec.releaseOutputBuffer(outputIndex, false)
+                            progress = true
+                        }
+                    }
+                    idleLoops = if (progress) 0 else idleLoops + 1
+                    if (pcm.size >= sampleRate * 2 * 60 * 12) break
+                }
+                val samples = pcm.toArray()
+                if (samples.size < 2048) return null
+                val frames = samples.size / 2
+                val waveform = FloatArray(4800)
+                for (bucket in waveform.indices) {
+                    val start = bucket * frames / waveform.size
+                    val end = max(start + 1, (bucket + 1) * frames / waveform.size).coerceAtMost(frames)
+                    var peak = 0f
+                    for (frame in start until end) {
+                        peak = max(peak, abs(samples[frame * 2].toInt() / 32768f))
+                        peak = max(peak, abs(samples[frame * 2 + 1].toInt() / 32768f))
+                    }
+                    waveform[bucket] = peak
+                }
+                return ScratchAudioData(samples, sampleRate, waveform)
+            } catch (_: Exception) {
+                return null
+            } finally {
+                try { codec?.stop() } catch (_: Exception) {}
+                try { codec?.release() } catch (_: Exception) {}
+                extractor.release()
+            }
+        }
+
+        private fun toShort(value: Float): Short =
+            (value.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+    }
+
+    private class ShortArrayBuilder {
+        private var data = ShortArray(32768)
+        var size = 0
+            private set
+        fun add(value: Short) {
+            if (size == data.size) data = data.copyOf(data.size * 2)
+            data[size++] = value
+        }
+        fun toArray(): ShortArray = data.copyOf(size)
+    }
+}
