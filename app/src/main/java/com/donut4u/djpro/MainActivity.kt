@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
     private val waveformExecutor = Executors.newFixedThreadPool(2)
     private val waveformGeneration = IntArray(2)
     private val waveformData = arrayOfNulls<FloatArray>(2)
+    private val trackDurationMs = LongArray(2)
     private val pickA = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(0, uri) } }
     private val pickB = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(1, uri) } }
 
@@ -563,17 +564,20 @@ class MainActivity : AppCompatActivity() {
         val metadata = MediaMetadataRetriever()
         val title: String
         val artist: String
+        var durationMs = 0L
         try {
             metadata.setDataSource(this, uri)
             title = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                 ?: uri.lastPathSegment ?: "Untitled track"
             artist = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: "Unknown artist"
+            durationMs = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
         } catch (_: Exception) {
             title = uri.lastPathSegment ?: "Untitled track"
             artist = "Unknown artist"
         } finally {
             try { metadata.release() } catch (_: Exception) {}
         }
+        trackDurationMs[index] = durationMs
         val mediaMetadata = MediaMetadata.Builder().setTitle(title).setArtist(artist).build()
         p.setMediaItem(MediaItem.Builder().setUri(uri).setMediaMetadata(mediaMetadata).build())
         p.prepare()
@@ -586,9 +590,8 @@ class MainActivity : AppCompatActivity() {
                 if (!isFinishing && !isDestroyed && waveformGeneration[index] == generation) {
                     waveformData[index] = peaks
                     root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(peaks, if (peaks == null) "WAVEFORM UNAVAILABLE" else "AUDIO WAVEFORM")
-                    val duration = player(index).duration
-                    val detected = if (peaks != null && duration > 0L && duration != androidx.media3.common.C.TIME_UNSET)
-                        AudioWaveformDecoder.estimateBpm(peaks, duration) else null
+                    val detected = if (peaks != null && trackDurationMs[index] > 0L)
+                        AudioWaveformDecoder.estimateBpm(peaks, trackDurationMs[index]) else null
                     if (detected != null) updateDetectedBpm(index, detected)
                     else Toast.makeText(this, "Waveform ready; BPM could not be estimated reliably", Toast.LENGTH_LONG).show()
                 }
