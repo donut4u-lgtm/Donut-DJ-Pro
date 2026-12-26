@@ -828,10 +828,11 @@ class MainActivity : AppCompatActivity() {
             virtualizer[index]?.release()
             eq[index] = Equalizer(0, sessionId).apply { enabled = true }
             for (band in 0..2) applyEffectiveEqBand(index, band)
-            syncScratchEffectStates(index)
             bass[index] = BassBoost(0, sessionId).apply { enabled = false }
             reverb[index] = PresetReverb(0, sessionId).apply { preset = PresetReverb.PRESET_SMALLROOM; enabled = false }
             virtualizer[index] = Virtualizer(0, sessionId).apply { enabled = false }
+            // Copy the fully initialized deck FX state only after all effect objects exist.
+            syncScratchEffectStates(index)
         } catch (_: Exception) {
             Toast.makeText(this, "Audio effects unavailable", Toast.LENGTH_SHORT).show()
         }
