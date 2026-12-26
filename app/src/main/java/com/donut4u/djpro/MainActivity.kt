@@ -1159,8 +1159,10 @@ class MainActivity : AppCompatActivity() {
                         if (delta < -180f) delta += 360f
                         accumulatedAngle += delta
                         lastAngle = angle
+                        rotation = (rotation + delta + 360f) % 360f
                         val movement = (accumulatedAngle / 360f * 1818f).toLong()
                         player.seekTo((startPosition + movement).coerceIn(0L, duration))
+                        invalidate()
                     }
                     return true
                 }
