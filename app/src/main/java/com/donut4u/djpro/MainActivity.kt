@@ -20,6 +20,7 @@ import android.provider.MediaStore
 import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Base64
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -69,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private val cueA = LongArray(8)
     private val cueB = LongArray(8)
     private val cuePosition = LongArray(2)
+    private val loadedTrackUris = arrayOfNulls<String>(2)
     private val scratchEcho = BooleanArray(2)
     private val scratchFlanger = BooleanArray(2)
     private var equalPowerCrossfade = true
@@ -437,6 +439,7 @@ class MainActivity : AppCompatActivity() {
         panel.addView(transport)
         panel.addView(djButton("SET CUE POINT", accent) {
             cuePosition[index] = player.currentPosition.coerceAtLeast(0L)
+            saveCueMemory(index)
             Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
                 " cue point saved at " + clock(cuePosition[index]), Toast.LENGTH_SHORT).show()
         })
@@ -470,6 +473,7 @@ class MainActivity : AppCompatActivity() {
                 cueRow.addView(djButton("HOT CUE " + (cue + 1), accent) {
                     if (cuePoints[cue] == 0L) {
                         cuePoints[cue] = player.currentPosition.coerceAtLeast(1L)
+                        saveCueMemory(index)
                         Toast.makeText(this@MainActivity, "Hot cue " + (cue + 1) + " saved", Toast.LENGTH_SHORT).show()
                     } else {
                         player.seekTo(cuePoints[cue]); player.play()
@@ -482,6 +486,7 @@ class MainActivity : AppCompatActivity() {
         }
         panel.addView(djButton("CLEAR HOT CUES", Color.rgb(190, 198, 210)) {
             cuePoints.fill(0L)
+            saveCueMemory(index)
             Toast.makeText(this@MainActivity, "Deck cues cleared", Toast.LENGTH_SHORT).show()
         })
         panel.addView(TextView(this).apply {
@@ -721,6 +726,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun cueMemoryKey(uri: Uri): String {
+        val encoded = Base64.encodeToString(
+            uri.toString().toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        return "track_" + encoded
+    }
+
+    private fun saveCueMemory(index: Int) {
+        val uriText = loadedTrackUris[index] ?: return
+        val points = if (index == 0) cueA else cueB
+        val values = (listOf(cuePosition[index]) + points.toList()).joinToString(",")
+        getSharedPreferences("donut_dj_cue_memory", MODE_PRIVATE)
+            .edit().putString(cueMemoryKey(Uri.parse(uriText)), values).apply()
+    }
+
+    private fun restoreCueMemory(index: Int, uri: Uri, durationMs: Long) {
+        loadedTrackUris[index] = uri.toString()
+        val values = getSharedPreferences("donut_dj_cue_memory", MODE_PRIVATE)
+            .getString(cueMemoryKey(uri), null)?.split(",")
+        val points = if (index == 0) cueA else cueB
+        cuePosition[index] = 0L
+        points.fill(0L)
+        if (values == null || values.size != 9) return
+        fun validPosition(raw: String): Long {
+            val parsed = raw.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            return if (durationMs > 0L) parsed.coerceAtMost(durationMs) else parsed
+        }
+        cuePosition[index] = validPosition(values[0])
+        for (i in points.indices) points[i] = validPosition(values[i + 1])
+    }
+
     private fun loadTrack(index: Int, uri: Uri) {
         val p = player(index)
         cuePosition[index] = 0L
@@ -750,6 +787,7 @@ class MainActivity : AppCompatActivity() {
             try { metadata.release() } catch (_: Exception) {}
         }
         trackDurationMs[index] = durationMs
+        restoreCueMemory(index, uri, durationMs)
         val mediaMetadata = MediaMetadata.Builder().setTitle(title).setArtist(artist).build()
         p.setMediaItem(MediaItem.Builder().setUri(uri).setMediaMetadata(mediaMetadata).build())
         p.prepare()
