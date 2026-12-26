@@ -316,7 +316,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(160, 173, 190))
         })
-        panel.addView(WaveformView(this, accent).apply { tag = "waveform_" + index }, LinearLayout.LayoutParams(-1, dp(58)))
+        panel.addView(WaveformView(this, accent, player).apply { tag = "waveform_" + index }, LinearLayout.LayoutParams(-1, dp(58)))
         panel.addView(SeekBar(this).apply {
             tag = "seek_" + index
             max = 1000
@@ -882,7 +882,7 @@ class MainActivity : AppCompatActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
 
-    private class WaveformView(context: android.content.Context, private val accent: Int) : View(context) {
+    private class WaveformView(context: android.content.Context, private val accent: Int, private val player: ExoPlayer) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var peaks: FloatArray? = null
         private var message = "LOAD A TRACK TO ANALYZE ITS WAVEFORM"
@@ -923,6 +923,31 @@ class MainActivity : AppCompatActivity() {
             val markerX = width * playhead
             canvas.drawLine(markerX, dp(2f), markerX, height - dp(2f), paint)
         }
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> {
+                    val duration = player.duration
+                    if (duration > 0L && duration != androidx.media3.common.C.TIME_UNSET) {
+                        val fraction = (event.x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        player.seekTo((duration * fraction).toLong())
+                    }
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    performClick()
+                    return true
+                }
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+
         private fun dp(value: Float) = value * resources.displayMetrics.density
     }
 
