@@ -668,8 +668,12 @@ class MainActivity : AppCompatActivity() {
             fadeA = (1.0 - x).toFloat()
             fadeB = x.toFloat()
         }
-        deckA.volume = (fadeA * m * ga).coerceIn(0f, 1f)
-        deckB.volume = (fadeB * m * gb).coerceIn(0f, 1f)
+        val volumeA = (fadeA * m * ga).coerceIn(0f, 1f)
+        val volumeB = (fadeB * m * gb).coerceIn(0f, 1f)
+        deckA.volume = volumeA
+        deckB.volume = volumeB
+        scratchDecks[0].setVolume(volumeA)
+        scratchDecks[1].setVolume(volumeB)
     }
 
     private fun attachAudioEffects(index: Int, sessionId: Int) {
