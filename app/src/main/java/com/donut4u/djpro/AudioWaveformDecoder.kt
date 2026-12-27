@@ -14,6 +14,58 @@ import kotlin.math.max
  * This is an analysis pass only; playback remains owned by Media3.
  */
 internal object AudioWaveformDecoder {
+    /**
+     * Estimates the strongest repeating transient phase for a known BPM.
+     * This finds a beat-grid phase, not a musical downbeat/bar-one label.
+     */
+    fun estimateBeatOffsetMs(peaks: FloatArray, durationMs: Long, bpm: Float): Long? {
+        if (peaks.size < 128 || durationMs <= 0L || bpm !in 60f..200f) return null
+        val stepMs = durationMs.toDouble() / peaks.size
+        val beatMs = 60000.0 / bpm.toDouble()
+        val beatBins = beatMs / stepMs
+        if (beatBins < 2.0 || beatBins >= peaks.size.toDouble()) return null
+
+        val onset = FloatArray(peaks.size)
+        for (i in 2 until peaks.size) {
+            val current = (peaks[i] + peaks[i - 1]) * 0.5f
+            val previous = (peaks[i - 1] + peaks[i - 2]) * 0.5f
+            onset[i] = (current - previous).coerceAtLeast(0f)
+        }
+        val mean = onset.average().toFloat()
+        if (mean < 0.0001f) return null
+        for (i in onset.indices) onset[i] = (onset[i] - mean).coerceAtLeast(0f)
+
+        val candidates = beatBins.toInt().coerceAtLeast(2)
+        var bestPhase = -1
+        var bestScore = 0.0
+        var secondScore = 0.0
+        for (phase in 0 until candidates) {
+            var score = 0.0
+            var count = 0
+            var beatPosition = phase.toDouble()
+            while (beatPosition < peaks.size) {
+                val center = beatPosition.toInt()
+                var local = 0f
+                for (near in (center - 1).coerceAtLeast(0)..(center + 1).coerceAtMost(onset.lastIndex)) {
+                    if (onset[near] > local) local = onset[near]
+                }
+                score += local
+                count++
+                beatPosition += beatBins
+            }
+            val normalized = if (count > 0) score / count else 0.0
+            if (normalized > bestScore) {
+                secondScore = bestScore
+                bestScore = normalized
+                bestPhase = phase
+            } else if (normalized > secondScore) {
+                secondScore = normalized
+            }
+        }
+        if (bestPhase < 0 || bestScore < 0.0005 || bestScore < secondScore * 1.015) return null
+        return (bestPhase * stepMs).toLong().coerceIn(0L, beatMs.toLong())
+    }
+
     fun estimateBpm(peaks: FloatArray, durationMs: Long): Float? {
         if (peaks.size < 128 || durationMs <= 0L) return null
 
