@@ -816,7 +816,7 @@ class MainActivity : AppCompatActivity() {
                         .putBoolean("d" + index + "_bpm_manual", bpmManuallySet[index])
                         .apply()
                     root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
-                        bpm[index].toInt() + " BPM"
+                        bpm[index].toInt().toString() + " BPM"
                 }
             }
         }, LinearLayout.LayoutParams(0, dp(38), 1f))
@@ -1846,7 +1846,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("d" + index + "_bpm_manual", false).apply()
         root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(bpm[index].toInt().toString())
         root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
-            value.toInt() + " BPM  •  AUTO"
+            value.toInt().toString() + " BPM  •  AUTO"
         Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
             " estimated at " + value.toInt() + " BPM", Toast.LENGTH_SHORT).show()
     }
