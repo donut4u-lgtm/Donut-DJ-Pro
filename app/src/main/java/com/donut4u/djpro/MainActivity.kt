@@ -189,7 +189,7 @@ class MainActivity : AppCompatActivity() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(6), dp(8), dp(8))
-            setBackgroundColor(Color.rgb(7, 9, 14))
+            setBackgroundColor(Color.rgb(5, 7, 18))
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -206,7 +206,7 @@ class MainActivity : AppCompatActivity() {
             text = " DJ PRO"
             textSize = 21f
             typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
-            setTextColor(Color.rgb(0, 224, 190))
+            setTextColor(Color.rgb(0, 245, 210))
         }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(TextView(this).apply {
             text = "DUAL DECK PERFORMANCE SYSTEM   •   33⅓ RPM"
@@ -219,10 +219,10 @@ class MainActivity : AppCompatActivity() {
         val overview = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(7), dp(5), dp(7), dp(5))
-            background = panelBackground(Color.rgb(17, 22, 31), dp(9).toFloat())
+            background = panelBackground(Color.rgb(15, 20, 38), dp(9).toFloat())
         }
         for (i in 0..1) {
-            val accent = if (i == 0) Color.rgb(0, 224, 190) else Color.rgb(255, 91, 139)
+            val accent = if (i == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
             val lane = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(5), dp(2), dp(5), dp(2))
@@ -291,7 +291,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(6), dp(9), dp(6), dp(9))
-            background = panelBackground(Color.rgb(22, 26, 36), dp(13).toFloat())
+            background = panelBackground(Color.rgb(20, 24, 48), dp(13).toFloat())
         }
         mixer.addView(TextView(this).apply {
             text = "MIXER"
@@ -304,7 +304,7 @@ class MainActivity : AppCompatActivity() {
             text = "2 CHANNEL"
             textSize = 8f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(0, 224, 190))
+            setTextColor(Color.rgb(0, 245, 210))
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(6))
         })
@@ -344,7 +344,7 @@ class MainActivity : AppCompatActivity() {
             text = "A  <------>  B"
             textSize = 8f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(0, 224, 190))
+            setTextColor(Color.rgb(0, 245, 210))
             gravity = Gravity.CENTER
         })
         lateinit var curveButton: Button
@@ -359,7 +359,7 @@ class MainActivity : AppCompatActivity() {
             crossfader.progress = 50
             applyVolumes()
         })
-        mixRecordButton = djButton("●  RECORD MIX", Color.rgb(255, 91, 139)) {
+        mixRecordButton = djButton("●  RECORD MIX", Color.rgb(255, 48, 132)) {
             if (Build.VERSION.SDK_INT < 29) {
                 Toast.makeText(this, "Mix recording requires Android 10 or newer", Toast.LENGTH_LONG).show()
             } else if (!recording) {
@@ -389,12 +389,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun deckPanel(index: Int, showPlatter: Boolean): LinearLayout {
         val player = player(index)
-        val accent = if (index == 0) Color.rgb(0, 224, 190) else Color.rgb(255, 91, 139)
+        val accent = if (index == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(9), dp(11), dp(9), dp(11))
-            background = panelBackground(if (index == 0) Color.rgb(20, 32, 40) else Color.rgb(36, 24, 34), dp(15).toFloat())
+            background = panelBackground(if (index == 0) Color.rgb(12, 42, 52) else Color.rgb(48, 18, 48), dp(15).toFloat())
         }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(TextView(this).apply {
@@ -656,7 +656,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun channelStrip(label: String, index: Int): LinearLayout {
-        val accent = if (index == 0) Color.rgb(0, 224, 190) else Color.rgb(255, 91, 139)
+        val accent = if (index == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -1200,7 +1200,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(7), dp(8), dp(7))
-            background = panelBackground(Color.rgb(17, 22, 31), dp(10).toFloat())
+            background = panelBackground(Color.rgb(15, 20, 38), dp(10).toFloat())
         }
         browser.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1216,10 +1216,10 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(Color.rgb(145, 160, 181))
             })
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        browser.addView(djButton("LOAD TO A", Color.rgb(0, 224, 190)) {
+        browser.addView(djButton("LOAD TO A", Color.rgb(0, 245, 210)) {
             browseMusic(0)
         }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
-        browser.addView(djButton("LOAD TO B", Color.rgb(255, 91, 139)) {
+        browser.addView(djButton("LOAD TO B", Color.rgb(255, 48, 132)) {
             browseMusic(1)
         }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
         root.addView(browser)
@@ -1279,7 +1279,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.rgb(145, 160, 181))
             setPadding(dp(12), dp(9), dp(12), dp(9))
-            background = panelBackground(Color.rgb(17, 22, 31), dp(9).toFloat())
+            background = panelBackground(Color.rgb(15, 20, 38), dp(9).toFloat())
         }
         val list = ListView(this).apply {
             divider = android.graphics.drawable.ColorDrawable(Color.rgb(45, 55, 70))
@@ -1322,7 +1322,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(3), dp(8), dp(3))
-            background = panelBackground(Color.rgb(17, 22, 31), dp(8).toFloat())
+            background = panelBackground(Color.rgb(15, 20, 38), dp(8).toFloat())
         }
         samplerVolumeRow.addView(TextView(this).apply {
             text = "SAMPLER LEVEL"
@@ -1487,7 +1487,7 @@ class MainActivity : AppCompatActivity() {
         typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
         setTextColor(accent)
         background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(Color.rgb(27, 34, 46))
+            setColor(Color.rgb(22, 30, 52))
             cornerRadius = dp(8).toFloat()
             setStroke(dp(1), if (accent == Color.WHITE) Color.rgb(83, 99, 119) else accent)
         }
@@ -1518,7 +1518,7 @@ class MainActivity : AppCompatActivity() {
         }
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            canvas.drawColor(Color.rgb(8, 12, 19))
+            canvas.drawColor(Color.rgb(5, 10, 24))
             val data = peaks
             if (data == null || data.isEmpty()) {
                 paint.color = Color.rgb(135, 151, 172)
@@ -1535,7 +1535,9 @@ class MainActivity : AppCompatActivity() {
             for (i in data.indices) {
                 val amp = (data[i].coerceIn(0.025f, 1f) * (height * 0.43f))
                 val x = (i + 0.5f) * step
-                paint.color = if (i.toFloat() / data.size <= playhead) accent else Color.rgb(75, 91, 112)
+                val phase = i.toFloat() / data.size
+                val spectrumAccent = if (phase < 0.5f) accent else Color.rgb(255, 190, 70)
+                paint.color = if (phase <= playhead) spectrumAccent else Color.rgb(52, 68, 100)
                 canvas.drawLine(x, center - amp, x, center + amp, paint)
             }
             paint.color = Color.WHITE
@@ -1602,8 +1604,13 @@ class MainActivity : AppCompatActivity() {
             if (player.isPlaying && !scratching) rotation = (rotation + elapsed * 0.24f) % 360f
 
             paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(2, 4, 8)
-            canvas.drawCircle(cx, cy, radius + dp(5f), paint)
+            paint.color = Color.rgb(2, 4, 12)
+            canvas.drawCircle(cx, cy, radius + dp(7f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(3f)
+            paint.color = accent
+            canvas.drawCircle(cx, cy, radius + dp(3f), paint)
+            paint.style = Paint.Style.FILL
             paint.color = Color.rgb(26, 33, 44)
             canvas.drawCircle(cx, cy, radius, paint)
             paint.color = Color.rgb(5, 7, 11)
@@ -1615,14 +1622,19 @@ class MainActivity : AppCompatActivity() {
             for (i in 0..23) {
                 val r = radius * (0.43f + i * 0.022f)
                 paint.strokeWidth = if (i % 4 == 0) dp(1.3f) else dp(0.55f)
-                paint.color = if (i % 3 == 0) Color.rgb(76, 85, 99) else Color.rgb(35, 43, 55)
+                paint.color = if (i % 3 == 0) Color.rgb(80, 92, 124) else Color.rgb(35, 45, 72)
                 canvas.drawCircle(cx, cy, r, paint)
             }
             paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(17, 22, 31)
+            paint.color = Color.rgb(15, 20, 38)
             canvas.drawCircle(cx, cy, radius * 0.39f, paint)
             paint.color = accent
             canvas.drawCircle(cx, cy, radius * 0.30f, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(2f)
+            paint.color = Color.WHITE
+            canvas.drawCircle(cx, cy, radius * 0.315f, paint)
+            paint.style = Paint.Style.FILL
             paint.color = Color.rgb(12, 16, 24)
             canvas.drawCircle(cx, cy, radius * 0.235f, paint)
             paint.color = Color.WHITE
