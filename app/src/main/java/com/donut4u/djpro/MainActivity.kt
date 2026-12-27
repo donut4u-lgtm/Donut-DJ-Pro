@@ -1171,7 +1171,6 @@ class MainActivity : AppCompatActivity() {
             keyLockEnabled[deck] = prefs.getBoolean("d" + deck + "_key_lock", false)
         }
         masterDeck = prefs.getInt("sync_master_deck", 0).coerceIn(0, 1)
-        }
     }
 
     private fun applyVolumes() {
