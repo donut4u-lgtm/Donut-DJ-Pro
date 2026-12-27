@@ -1437,8 +1437,7 @@ class MainActivity : AppCompatActivity() {
         for (index in 0..1) {
             player(index).addListener(object : androidx.media3.common.Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    Toast.makeText(this@MainActivity, "Deck " + (if (index == 0) "A" else "B") +
-                        " error: " + error.errorCodeName + ". Tap ▶ to retry.", Toast.LENGTH_LONG).show()
+                    showPlaybackError(index, error)
                     updateDeckStatus(index)
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1452,6 +1451,43 @@ class MainActivity : AppCompatActivity() {
                 }
             })
         }
+    }
+
+    /** Stays on screen so one screenshot shows why a file failed. */
+    private fun showPlaybackError(index: Int, error: androidx.media3.common.PlaybackException) {
+        if (isFinishing || isDestroyed) return
+        val uri = player(index).currentMediaItem?.localConfiguration?.uri
+        var name = "unknown"
+        var size = -1L
+        var start = "cannot read"
+        if (uri != null) {
+            try {
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME,
+                    android.provider.OpenableColumns.SIZE), null, null, null)?.use {
+                    if (it.moveToFirst()) {
+                        name = it.getString(0) ?: name
+                        size = it.getLong(1)
+                    }
+                }
+            } catch (_: Exception) {}
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    val head = ByteArray(16)
+                    val count = input.read(head)
+                    if (count > 0) start = head.take(count).joinToString(" ") { "%02X".format(it.toInt() and 0xFF) } +
+                        "  |  " + head.take(count).map { val c = it.toInt() and 0xFF; if (c in 32..126) c.toChar() else '.' }.joinToString("")
+                }
+            } catch (_: Exception) {}
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Deck " + (if (index == 0) "A" else "B") + " cannot play this file")
+            .setMessage("Code: " + error.errorCodeName +
+                "\nReason: " + (error.cause?.message ?: error.message ?: "unknown") +
+                "\nFile: " + name +
+                "\nSize: " + size + " bytes" +
+                "\nStart: " + start)
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     private fun updateDeckStatus(index: Int) {
