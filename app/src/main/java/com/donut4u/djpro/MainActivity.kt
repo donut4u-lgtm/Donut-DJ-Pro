@@ -756,6 +756,22 @@ class MainActivity : AppCompatActivity() {
             saveLoopMemory(index)
             if (wasActive) Toast.makeText(this, "Loop exited", Toast.LENGTH_SHORT).show()
         })
+        panel.addView(djButton("RECALL SAVED LOOP", accent) {
+            val savedStart = loopStart[index]
+            val savedEnd = loopEnd[index]
+            if (player.mediaItemCount == 0 || savedStart < 0L || savedEnd <= savedStart ||
+                player.duration <= 0L || player.duration == androidx.media3.common.C.TIME_UNSET ||
+                savedEnd > player.duration) {
+                Toast.makeText(this, "No valid saved loop for this track", Toast.LENGTH_SHORT).show()
+            } else {
+                loopActive[index] = true
+                player.seekTo(savedStart)
+                player.play()
+                startLoopMonitor()
+                refreshTrackStatus()
+                Toast.makeText(this, "Saved loop recalled", Toast.LENGTH_SHORT).show()
+            }
+        })
         panel.addView(TextView(this).apply {
             tag = "loop_info_" + index
             text = "LOOP: OFF"
@@ -926,6 +942,8 @@ class MainActivity : AppCompatActivity() {
                     "● LOOP ACTIVE   " + clock(loopStart[i]) + "  →  " + clock(loopEnd[i])
                 } else if (loopStart[i] >= 0L && loopEnd[i] < 0L) {
                     "◉ LOOP IN SET   " + clock(loopStart[i]) + "   •   SET LOOP OUT"
+                } else if (loopStart[i] >= 0L && loopEnd[i] > loopStart[i]) {
+                    "◉ LOOP SAVED   " + clock(loopStart[i]) + "  →  " + clock(loopEnd[i]) + "   •   RECALL"
                 } else {
                     "LOOP: OFF"
                 }
