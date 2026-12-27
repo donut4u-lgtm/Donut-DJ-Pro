@@ -1804,9 +1804,12 @@ class MainActivity : AppCompatActivity() {
         val referenceOffset = beatgridOffsetMs[masterDeck].toDouble()
         val targetOffset = beatgridOffsetMs[index].toDouble()
         val referencePhase = positiveModulo(reference.currentPosition.toDouble() - referenceOffset, referenceBeatMs) / referenceBeatMs
-        val targetBeat = kotlin.math.round((target.currentPosition.toDouble() - targetOffset) / targetBeatMs)
-        val aligned = (targetOffset + targetBeat * targetBeatMs + referencePhase * targetBeatMs)
-            .toLong().coerceIn(0L, target.duration)
+        // Choose the target beat whose phase-adjusted point is closest to its current position.
+        // Applying phase after rounding the raw beat can select the wrong neighboring beat.
+        val targetBeatPosition = (target.currentPosition.toDouble() - targetOffset) / targetBeatMs
+        val targetBeat = kotlin.math.round(targetBeatPosition - referencePhase)
+        val alignedExact = targetOffset + (targetBeat + referencePhase) * targetBeatMs
+        val aligned = alignedExact.toLong().coerceIn(0L, target.duration)
         target.playbackParameters = PlaybackParameters(speed, if (keyLockEnabled[index]) 1f else speed)
         target.seekTo(aligned)
         if (reference.isPlaying) target.play()
