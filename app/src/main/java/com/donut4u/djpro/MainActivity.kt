@@ -1975,7 +1975,8 @@ class MainActivity : AppCompatActivity() {
         tapCounts[index] = 0
         tapIntervals[index].fill(0L)
         getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
-            .putFloat("d" + index + "_bpm", adjusted).apply()
+            .putFloat("d" + index + "_bpm", adjusted)
+            .putBoolean("d" + index + "_bpm_manual", true).apply()
         root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(String.format(Locale.US, "%.1f", adjusted))
         root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
             "33⅓ RPM     •     " + String.format(Locale.US, "%.1f", adjusted) + " BPM  •  FINE"
