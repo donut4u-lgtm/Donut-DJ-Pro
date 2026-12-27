@@ -91,6 +91,8 @@ class MainActivity : AppCompatActivity() {
     private val loopRollResumeAt = LongArray(2)
     private val loopRollWasPlaying = BooleanArray(2)
     private val bpm = floatArrayOf(120f, 120f)
+    // Positive offset moves the estimated beatgrid later in the track.
+    private val beatgridOffsetMs = LongArray(2)
     private var masterDeck = 0
     private val pitchRange = floatArrayOf(0.08f, 0.08f)
     private val keyLockEnabled = BooleanArray(2)
@@ -482,7 +484,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(160, 173, 190))
         })
-        panel.addView(WaveformView(this, accent, player) { bpm[index] }.apply { tag = "waveform_" + index }, LinearLayout.LayoutParams(-1, dp(58)))
+        panel.addView(WaveformView(this, accent, player, { bpm[index] }, { beatgridOffsetMs[index] }).apply { tag = "waveform_" + index }, LinearLayout.LayoutParams(-1, dp(58)))
         panel.addView(SeekBar(this).apply {
             tag = "seek_" + index
             max = 1000
@@ -875,6 +877,26 @@ class MainActivity : AppCompatActivity() {
         bpmFineRow.addView(djButton("+1.0 BPM", accent) { adjustBpmFine(index, 1f) },
             LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(3) })
         panel.addView(bpmFineRow)
+        panel.addView(TextView(this).apply {
+            tag = "beatgrid_offset_" + index
+            text = beatgridOffsetLabel(index)
+            textSize = 8f
+            gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(accent)
+            setPadding(0, dp(5), 0, dp(2))
+        })
+        val beatgridFineRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        beatgridFineRow.addView(djButton("−100 ms", accent) { adjustBeatgridOffset(index, -100L) },
+            LinearLayout.LayoutParams(0, dp(30), 1f))
+        beatgridFineRow.addView(djButton("−10 ms", accent) { adjustBeatgridOffset(index, -10L) },
+            LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(3) })
+        beatgridFineRow.addView(djButton("+10 ms", accent) { adjustBeatgridOffset(index, 10L) },
+            LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(3) })
+        beatgridFineRow.addView(djButton("+100 ms", accent) { adjustBeatgridOffset(index, 100L) },
+            LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(3) })
+        panel.addView(beatgridFineRow)
+        panel.addView(djButton("RESET BEATGRID OFFSET", Color.WHITE) { resetBeatgridOffset(index) })
         val beatJumpRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         beatJumpRow.addView(djButton("◀ 4 BEATS", accent) { beatJump(index, -4) },
             LinearLayout.LayoutParams(0, dp(32), 1f))
@@ -1109,6 +1131,7 @@ class MainActivity : AppCompatActivity() {
         loopActive[index] = false
         p.playbackParameters = PlaybackParameters(1f)
         bpm[index] = 120f
+        beatgridOffsetMs[index] = 0L
         root.findViewWithTag<SeekBar>("pitch_seek_" + index)?.progress = 100
         root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText("120")
         root.findViewWithTag<TextView>("bpm_label_" + index)?.text = "33⅓ RPM     •     120 BPM"
@@ -1129,6 +1152,8 @@ class MainActivity : AppCompatActivity() {
             try { metadata.release() } catch (_: Exception) {}
         }
         trackDurationMs[index] = durationMs
+        restoreBeatgridOffset(index, uri)
+        root.findViewWithTag<TextView>("beatgrid_offset_" + index)?.text = beatgridOffsetLabel(index)
         restoreCueMemory(index, uri, durationMs)
         restoreLoopMemory(index, uri, durationMs)
         refreshHotCueButtons(index)
@@ -1717,6 +1742,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun beatgridOffsetLabel(index: Int): String =
+        "BEATGRID OFFSET: " + (if (beatgridOffsetMs[index] > 0L) "+" else "") + beatgridOffsetMs[index] + " ms"
+
+    private fun restoreBeatgridOffset(index: Int, uri: Uri) {
+        beatgridOffsetMs[index] = getSharedPreferences("donut_dj_beatgrid_memory", MODE_PRIVATE)
+            .getLong(cueMemoryKey(uri), 0L).coerceIn(-3000L, 3000L)
+    }
+
+    private fun saveBeatgridOffset(index: Int) {
+        val uriText = loadedTrackUris[index] ?: return
+        getSharedPreferences("donut_dj_beatgrid_memory", MODE_PRIVATE).edit()
+            .putLong(cueMemoryKey(Uri.parse(uriText)), beatgridOffsetMs[index]).apply()
+    }
+
+    private fun refreshBeatgridDisplay(index: Int) {
+        root.findViewWithTag<TextView>("beatgrid_offset_" + index)?.text = beatgridOffsetLabel(index)
+        root.findViewWithTag<WaveformView>("waveform_" + index)?.invalidate()
+    }
+
+    private fun adjustBeatgridOffset(index: Int, deltaMs: Long) {
+        if (loadedTrackUris[index] == null) {
+            Toast.makeText(this, "Load a track before adjusting its beatgrid", Toast.LENGTH_SHORT).show()
+            return
+        }
+        beatgridOffsetMs[index] = (beatgridOffsetMs[index] + deltaMs).coerceIn(-3000L, 3000L)
+        saveBeatgridOffset(index)
+        refreshBeatgridDisplay(index)
+        Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") + " beatgrid " + beatgridOffsetLabel(index), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun resetBeatgridOffset(index: Int) {
+        beatgridOffsetMs[index] = 0L
+        saveBeatgridOffset(index)
+        refreshBeatgridDisplay(index)
+        Toast.makeText(this, "Beatgrid offset reset to track start", Toast.LENGTH_SHORT).show()
+    }
+
     private fun beatSync(index: Int) {
         if (index == masterDeck) {
             Toast.makeText(this, "Deck " + (if (masterDeck == 0) "A" else "B") + " is the sync master — sync the other deck", Toast.LENGTH_SHORT).show()
@@ -1736,9 +1798,14 @@ class MainActivity : AppCompatActivity() {
         val targetBeatMs = 60000.0 / targetBpm
         val referenceBeatMs = 60000.0 / referenceBpm
         val speed = (referenceBpm / targetBpm).coerceIn(0.5, 2.0).toFloat()
-        val referencePhase = (reference.currentPosition.toDouble() % referenceBeatMs) / referenceBeatMs
-        val targetBeat = kotlin.math.round(target.currentPosition / targetBeatMs)
-        val aligned = (targetBeat * targetBeatMs + referencePhase * targetBeatMs)
+        // Compare phase relative to each deck's manually corrected beatgrid origin.
+        fun positiveModulo(value: Double, modulus: Double): Double =
+            ((value % modulus) + modulus) % modulus
+        val referenceOffset = beatgridOffsetMs[masterDeck].toDouble()
+        val targetOffset = beatgridOffsetMs[index].toDouble()
+        val referencePhase = positiveModulo(reference.currentPosition.toDouble() - referenceOffset, referenceBeatMs) / referenceBeatMs
+        val targetBeat = kotlin.math.round((target.currentPosition.toDouble() - targetOffset) / targetBeatMs)
+        val aligned = (targetOffset + targetBeat * targetBeatMs + referencePhase * targetBeatMs)
             .toLong().coerceIn(0L, target.duration)
         target.playbackParameters = PlaybackParameters(speed, if (keyLockEnabled[index]) 1f else speed)
         target.seekTo(aligned)
@@ -2045,7 +2112,8 @@ class MainActivity : AppCompatActivity() {
         context: android.content.Context,
         private val accent: Int,
         private val player: ExoPlayer,
-        private val bpmProvider: () -> Float
+        private val bpmProvider: () -> Float,
+        private val beatgridOffsetProvider: () -> Long
     ) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var peaks: FloatArray? = null
@@ -2076,6 +2144,7 @@ class MainActivity : AppCompatActivity() {
             val step = width.toFloat() / data.size
             val duration = player.duration
             val tempo = bpmProvider().coerceIn(60f, 200f)
+            val gridOffsetMs = beatgridOffsetProvider()
             if (duration > 0L && duration != androidx.media3.common.C.TIME_UNSET) {
                 val beatMs = 60000f / tempo
                 val beatSpacing = width.toFloat() * beatMs / duration.toFloat()
@@ -2087,9 +2156,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (beatsPerMarker > 0) {
                     val markerSpacing = beatSpacing * beatsPerMarker
-                    val markerCount = (width / markerSpacing).toInt().coerceAtMost(200)
-                    for (marker in 1..markerCount) {
-                        val x = marker * markerSpacing
+                    val markerCount = (duration / (beatMs.toLong() * beatsPerMarker).coerceAtLeast(1L)).toInt().coerceAtMost(200)
+                    val firstMarker = kotlin.math.ceil((-gridOffsetMs.toDouble()) / (beatMs * beatsPerMarker)).toInt()
+                    for (marker in firstMarker..(firstMarker + markerCount)) {
+                        val markerTime = gridOffsetMs + (marker * beatMs * beatsPerMarker).toLong()
+                        if (markerTime < 0L || markerTime > duration) continue
+                        val x = width.toFloat() * markerTime / duration.toFloat()
                         val isBar = beatsPerMarker == 1 && marker % 4 == 0
                         paint.color = if (isBar) Color.argb(105, 255, 255, 255)
                             else Color.argb(42, 150, 190, 230)
