@@ -466,7 +466,27 @@ class MainActivity : AppCompatActivity() {
             if (index == 0) pickA.launch(arrayOf("audio/*")) else pickB.launch(arrayOf("audio/*"))
         })
         val transport = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        transport.addView(djButton("CUE", accent) { player.pause(); player.seekTo(cuePosition[index]) }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        val cuePreviewButton = djButton("CUE PREVIEW", accent) {}
+        cuePreviewButton.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    player.pause()
+                    player.seekTo(cuePosition[index].coerceAtLeast(0L))
+                    player.play()
+                    view.isPressed = true
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    player.pause()
+                    player.seekTo(cuePosition[index].coerceAtLeast(0L))
+                    view.isPressed = false
+                    view.performClick()
+                    true
+                }
+                else -> true
+            }
+        }
+        transport.addView(cuePreviewButton, LinearLayout.LayoutParams(0, dp(42), 1f))
         transport.addView(djButton("▶", Color.WHITE) {
             if (player.isPlaying) player.pause() else player.play()
         }.apply { tag = "deck_play_" + index }, LinearLayout.LayoutParams(0, dp(42), 1.25f))
