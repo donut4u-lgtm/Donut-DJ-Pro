@@ -866,11 +866,17 @@ class MainActivity : AppCompatActivity() {
                     if (enteredBpm != null) {
                         bpm[index] = enteredBpm.coerceIn(60f, 200f)
                         bpmManuallySet[index] = true
-                        getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
-                            .putBoolean("d" + index + "_bpm_manual", true).apply()
+                        lastTap[index] = 0L
+                        tapCounts[index] = 0
+                        tapIntervals[index].fill(0L)
+                        setText(String.format(Locale.US, "%.1f", bpm[index]))
+                    } else {
+                        setText(String.format(Locale.US, "%.1f", bpm[index]))
                     }
                     getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
-                        .putFloat("d" + index + "_bpm", bpm[index]).apply()
+                        .putFloat("d" + index + "_bpm", bpm[index])
+                        .putBoolean("d" + index + "_bpm_manual", bpmManuallySet[index])
+                        .apply()
                     root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
                         "33⅓ RPM     •     " + bpm[index].toInt() + " BPM"
                 }
@@ -1194,8 +1200,15 @@ class MainActivity : AppCompatActivity() {
         p.playbackParameters = PlaybackParameters(1f)
         bpm[index] = 120f
         bpmManuallySet[index] = false
+        // A new track must start a fresh tap-tempo sequence; never combine taps
+        // made on the previous track with taps made on this one.
+        lastTap[index] = 0L
+        tapCounts[index] = 0
+        tapIntervals[index].fill(0L)
         getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
-            .putBoolean("d" + index + "_bpm_manual", false).apply()
+            .putFloat("d" + index + "_bpm", 120f)
+            .putBoolean("d" + index + "_bpm_manual", false)
+            .apply()
         beatgridOffsetMs[index] = 0L
         root.findViewWithTag<SeekBar>("pitch_seek_" + index)?.progress = 100
         root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText("120")

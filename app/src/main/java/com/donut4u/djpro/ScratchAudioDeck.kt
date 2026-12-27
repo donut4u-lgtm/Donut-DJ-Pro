@@ -225,14 +225,19 @@ internal class ScratchAudioDeck {
                 val currentVolume = volume
                 for (frame in 0 until 256) {
                     val position = cursorFrames
-                    if (currentRate == 0f || position < 0.0 || position >= frames - 1) {
+                    val lastFrame = (frames - 1).coerceAtLeast(0)
+                    val movingPastEnd = currentRate > 0f && position >= lastFrame.toDouble()
+                    val movingBeforeStart = currentRate < 0f && position <= 0.0
+                    if (currentRate == 0f || movingPastEnd || movingBeforeStart) {
                         buffer[frame * 2] = 0
                         buffer[frame * 2 + 1] = 0
-                        if (position < 0.0) cursorFrames = 0.0
-                        if (position >= frames - 1) cursorFrames = (frames - 1).coerceAtLeast(0).toDouble()
+                        cursorFrames = position.coerceIn(0.0, lastFrame.toDouble())
                     } else {
-                        val index = position.toInt()
-                        val fraction = (position - index).toFloat()
+                        // Allow reverse scratch from the final sample. Clamp the
+                        // interpolation cursor, not the playback direction.
+                        val safePosition = position.coerceIn(0.0, lastFrame.toDouble())
+                        val index = safePosition.toInt().coerceAtMost((frames - 2).coerceAtLeast(0))
+                        val fraction = (safePosition - index).toFloat()
                         val left0 = data.pcm[index * 2].toFloat()
                         val right0 = data.pcm[index * 2 + 1].toFloat()
                         val left1 = data.pcm[(index + 1) * 2].toFloat()
@@ -262,7 +267,7 @@ internal class ScratchAudioDeck {
                         }
                         buffer[frame * 2] = (left * currentVolume).toInt().coerceIn(-32768, 32767).toShort()
                         buffer[frame * 2 + 1] = (right * currentVolume).toInt().coerceIn(-32768, 32767).toShort()
-                        cursorFrames = position + currentRate
+                        cursorFrames = (safePosition + currentRate).coerceIn(0.0, lastFrame.toDouble())
                     }
                 }
                 val written = try {
