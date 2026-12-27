@@ -470,8 +470,13 @@ class MainActivity : AppCompatActivity() {
         cuePreviewButton.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
+                    if (player.mediaItemCount == 0) {
+                        Toast.makeText(this@MainActivity, "Load a track before cue preview", Toast.LENGTH_SHORT).show()
+                        return@setOnTouchListener true
+                    }
                     player.pause()
-                    player.seekTo(cuePosition[index].coerceAtLeast(0L))
+                    val cue = cuePosition[index].coerceAtLeast(0L)
+                    player.seekTo(if (player.duration > 0L && player.duration != androidx.media3.common.C.TIME_UNSET) cue.coerceAtMost(player.duration) else cue)
                     player.play()
                     view.isPressed = true
                     true
@@ -542,15 +547,32 @@ class MainActivity : AppCompatActivity() {
             val cueRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (column in 0..3) {
                 val cue = rowIndex * 4 + column
-                cueRow.addView(djButton("HOT CUE " + (cue + 1), accent) {
+                val cueButton = djButton(
+                    if (cuePoints[cue] > 0L) "● CUE " + (cue + 1) else "HOT CUE " + (cue + 1),
+                    if (cuePoints[cue] > 0L) Color.rgb(255, 190, 70) else accent
+                ) {
                     if (cuePoints[cue] == 0L) {
                         cuePoints[cue] = player.currentPosition.coerceAtLeast(1L)
                         saveCueMemory(index)
+                        cueButton.text = "● CUE " + (cue + 1)
+                        cueButton.setTextColor(Color.rgb(255, 190, 70))
                         Toast.makeText(this@MainActivity, "Hot cue " + (cue + 1) + " saved", Toast.LENGTH_SHORT).show()
                     } else {
-                        player.seekTo(cuePoints[cue]); player.play()
+                        player.seekTo(cuePoints[cue])
+                        player.play()
                     }
-                }, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                }
+                cueButton.setOnLongClickListener {
+                    if (cuePoints[cue] > 0L) {
+                        cuePoints[cue] = 0L
+                        saveCueMemory(index)
+                        cueButton.text = "HOT CUE " + (cue + 1)
+                        cueButton.setTextColor(accent)
+                        Toast.makeText(this@MainActivity, "Hot cue " + (cue + 1) + " cleared", Toast.LENGTH_SHORT).show()
+                    }
+                    true
+                }
+                cueRow.addView(cueButton, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
                     if (column > 0) leftMargin = dp(3)
                 })
             }
