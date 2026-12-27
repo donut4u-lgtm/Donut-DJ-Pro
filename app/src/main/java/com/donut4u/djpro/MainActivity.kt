@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private var mixRecordButton: Button? = null
+    private val deckVolume = FloatArray(2)
 
     // One screen with tabs: each deck keeps its extra controls in separate boxes.
     private val tabNames = listOf("DECKS", "CUES", "LOOP", "PITCH", "BPM", "EQ", "FX", "SAMPLER")
@@ -301,7 +302,7 @@ class MainActivity : AppCompatActivity() {
         for (i in 0..1) {
             val accent = if (i == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
             mixer.addView(WaveformView(this, accent, player(i), { bpm[i] }, { beatgridOffsetMs[i] }).apply { tag = "waveform_" + i },
-                LinearLayout.LayoutParams(-1, dp(58)))
+                LinearLayout.LayoutParams(-1, dp(50)))
             // Level meter under each waveform.
             mixer.addView(VuMeterView(this).apply { tag = "vu_" + i },
                 LinearLayout.LayoutParams(-1, dp(11)).apply { topMargin = dp(2); bottomMargin = dp(3) })
@@ -382,8 +383,50 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Saving WAV mix to Music/Donut DJ Pro…", Toast.LENGTH_LONG).show()
             }
         }
+        mixer.addView(headphoneCueRow())
         mixer.addView(mixRecordButton)
         return mixer
+    }
+
+    private fun headphoneCueRow(): LinearLayout {
+        CueRouting.split = false
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun cueDeckButton(index: Int): Button {
+            val name = if (index == 0) "A" else "B"
+            lateinit var button: Button
+            button = djButton("🎧 " + name, if (index == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)) {
+                val on = !deckFxProcessors[index].cueOn
+                deckFxProcessors[index].cueOn = on
+                scratchDecks[index].cueOn = on
+                button.text = "🎧 " + name + if (on) " ON" else ""
+                if (on && !CueRouting.split) {
+                    Toast.makeText(this, "Turn SPLIT on to hear cue in headphones", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return button
+        }
+        lateinit var splitButton: Button
+        splitButton = djButton("SPLIT OFF", Color.rgb(255, 190, 70)) {
+            CueRouting.split = !CueRouting.split
+            splitButton.text = if (CueRouting.split) "SPLIT ON" else "SPLIT OFF"
+            if (CueRouting.split) {
+                // Reverb and widening would leak sound between left and right.
+                for (i in 0..1) {
+                    reverbEnabled[i] = false
+                    virtualizerEnabled[i] = false
+                    reverb[i]?.enabled = false
+                    virtualizer[i]?.enabled = false
+                    syncScratchEffectStates(i)
+                    saveDeckFxMemory(i)
+                }
+                Toast.makeText(this, "LEFT = speakers, RIGHT = headphones. Keep reverb and widen off.", Toast.LENGTH_LONG).show()
+            }
+            applyVolumes()
+        }
+        row.addView(cueDeckButton(0), LinearLayout.LayoutParams(0, dp(34), 1f))
+        row.addView(splitButton, LinearLayout.LayoutParams(0, dp(34), 1.3f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+        row.addView(cueDeckButton(1), LinearLayout.LayoutParams(0, dp(34), 1f))
+        return row
     }
 
     private fun deckPanel(index: Int): LinearLayout {
@@ -1068,12 +1111,12 @@ class MainActivity : AppCompatActivity() {
         val p = player(index)
         val peaks = waveformData[index]
         var level = 0f
-        if (p.isPlaying && p.volume > 0f && peaks != null && peaks.isNotEmpty() &&
+        if (p.isPlaying && deckVolume[index] > 0f && peaks != null && peaks.isNotEmpty() &&
             p.duration > 0L && p.duration != androidx.media3.common.C.TIME_UNSET) {
             val at = (p.currentPosition.toDouble() / p.duration * peaks.size).toInt().coerceIn(0, peaks.lastIndex)
             val peak = peaks[at].coerceIn(0f, 1f)
             // Squared so loud songs still visibly move; volume scales the result.
-            level = peak * peak * (0.4f + 0.6f * p.volume)
+            level = peak * peak * (0.4f + 0.6f * deckVolume[index])
         }
         root.findViewWithTag<VuMeterView>("vu_" + index)?.push(level)
         root.findViewWithTag<VinylView>("vinyl_" + index)?.pulse(level)
@@ -1299,8 +1342,13 @@ class MainActivity : AppCompatActivity() {
         }
         val volumeA = (fadeA * m * ga).coerceIn(0f, 1f)
         val volumeB = (fadeB * m * gb).coerceIn(0f, 1f)
-        deckA.volume = volumeA
-        deckB.volume = volumeB
+        deckVolume[0] = volumeA
+        deckVolume[1] = volumeB
+        deckFxProcessors[0].masterGain = volumeA
+        deckFxProcessors[1].masterGain = volumeB
+        // In split mode the processor applies the fader to the speaker side only.
+        deckA.volume = if (CueRouting.split) 1f else volumeA
+        deckB.volume = if (CueRouting.split) 1f else volumeB
         scratchDecks[0].setVolume(volumeA)
         scratchDecks[1].setVolume(volumeB)
     }
@@ -1407,8 +1455,9 @@ class MainActivity : AppCompatActivity() {
             if (deckPlayer.isPlaying) "Ⅱ" else "▶"
     }
 
-    private fun createDeckPlayer(index: Int): ExoPlayer {
-        val processor = deckFxProcessors[index]
+    private fun createDeckPlayer(index: Int): ExoPlayer = createRoutedPlayer(deckFxProcessors[index])
+
+    private fun createRoutedPlayer(processor: DeckFxAudioProcessor): ExoPlayer {
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: android.content.Context,
@@ -1417,6 +1466,13 @@ class MainActivity : AppCompatActivity() {
             ): androidx.media3.exoplayer.audio.AudioSink {
                 return DefaultAudioSink.Builder(context)
                     .setAudioProcessors(arrayOf<AudioProcessor>(processor))
+                    // Shorter output buffer so faders respond quickly in split mode.
+                    .setAudioTrackBufferSizeProvider(
+                        androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider.Builder()
+                            .setMinPcmBufferDurationUs(150_000)
+                            .setMaxPcmBufferDurationUs(250_000)
+                            .setPcmBufferMultiplicationFactor(2)
+                            .build())
                     .build()
             }
         }
@@ -2131,7 +2187,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun ensureSamplePlayer(index: Int): ExoPlayer {
         require(index in samplePlayers.indices) { "Invalid sampler pad" }
-        val sample = samplePlayers[index] ?: ExoPlayer.Builder(this).build().apply {
+        val sample = samplePlayers[index] ?: createRoutedPlayer(DeckFxAudioProcessor()).apply {
             volume = 0.85f
         }.also { samplePlayers[index] = it }
         if (sample.mediaItemCount == 0) {

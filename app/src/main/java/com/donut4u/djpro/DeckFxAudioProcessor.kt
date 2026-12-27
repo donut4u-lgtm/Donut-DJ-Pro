@@ -12,7 +12,19 @@ import kotlin.math.sin
  * The processor preserves frame count and format; effects are mixed into the
  * original signal so transport timing and pitch processing remain unchanged.
  */
+/**
+ * Headphone cue with a DJ splitter cable: LEFT carries the mono master mix (speakers),
+ * RIGHT carries the decks selected for cue (headphones), before the faders.
+ */
+internal object CueRouting {
+    @Volatile var split = false
+}
+
 class DeckFxAudioProcessor : BaseAudioProcessor() {
+    /** Fader level on the speaker side and headphone selection; used only in split mode. */
+    @Volatile var masterGain = 1f
+    @Volatile var cueOn = false
+    private val wetFrame = FloatArray(2)
     @Volatile private var echoEnabled = false
     @Volatile private var flangerEnabled = false
     @Volatile private var echoDelayMs = 250
@@ -48,14 +60,15 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
         writeFrame = 0
         flangeWriteFrame = 0
         lfoPhase = 0.0
-        return inputAudioFormat
+        // Always output stereo so mono songs can also be split left/right.
+        return AudioProcessor.AudioFormat(sampleRate, 2, encoding)
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val bytes = inputBuffer.remaining()
         if (bytes <= 0) return
-        val output = replaceOutputBuffer(bytes)
         val frames = bytes / (bytesPerSample * channels)
+        val output = replaceOutputBuffer(frames * 2 * bytesPerSample)
         val flangeFrames = (flangeLine.size / channels).coerceAtLeast(2)
         val echoDelay = (sampleRate * echoDelayMs / 1000f).toInt().coerceIn(1, delayFrames - 1)
         val lfoStep = 2.0 * PI * 0.22 / sampleRate.toDouble()
@@ -86,11 +99,21 @@ class DeckFxAudioProcessor : BaseAudioProcessor() {
                 val flangeInput = dry + if (flangerEnabled) delayedFlange * 0.18f else 0f
                 echoLine[echoIndex] = echoInput.coerceIn(-1.5f, 1.5f)
                 flangeLine[flangeWriteFrame * channels + channel] = flangeInput.coerceIn(-1.5f, 1.5f)
-                if (encoding == C.ENCODING_PCM_FLOAT) {
-                    output.putFloat(wet.coerceIn(-1f, 1f))
-                } else {
-                    output.putShort((wet.coerceIn(-1f, 0.99997f) * 32767f).toInt().toShort())
-                }
+                wetFrame[channel] = wet
+            }
+            var left = wetFrame[0]
+            var right = if (channels > 1) wetFrame[1] else wetFrame[0]
+            if (CueRouting.split) {
+                val mono = (left + right) * 0.5f
+                left = mono * masterGain
+                right = if (cueOn) mono else 0f
+            }
+            if (encoding == C.ENCODING_PCM_FLOAT) {
+                output.putFloat(left.coerceIn(-1f, 1f))
+                output.putFloat(right.coerceIn(-1f, 1f))
+            } else {
+                output.putShort((left.coerceIn(-1f, 0.99997f) * 32767f).toInt().toShort())
+                output.putShort((right.coerceIn(-1f, 0.99997f) * 32767f).toInt().toShort())
             }
             writeFrame = (writeFrame + 1) % delayFrames
             flangeWriteFrame = (flangeWriteFrame + 1) % flangeFrames

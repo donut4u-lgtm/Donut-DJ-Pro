@@ -152,6 +152,8 @@ internal class ScratchAudioDeck {
 
     fun isReady(): Boolean = audio != null
 
+    @Volatile var cueOn = false
+
     fun setVolume(value: Float) {
         volume = value.coerceIn(0f, 1f)
     }
@@ -265,8 +267,15 @@ internal class ScratchAudioDeck {
                             lfoPhase += 2.0 * Math.PI * 0.22 / data.sampleRate
                             if (lfoPhase > Math.PI * 2.0) lfoPhase -= Math.PI * 2.0
                         }
-                        buffer[frame * 2] = (left * currentVolume).toInt().coerceIn(-32768, 32767).toShort()
-                        buffer[frame * 2 + 1] = (right * currentVolume).toInt().coerceIn(-32768, 32767).toShort()
+                        var outLeft = left * currentVolume
+                        var outRight = right * currentVolume
+                        if (CueRouting.split) {
+                            val mono = (left + right) * 0.5f
+                            outLeft = mono * currentVolume
+                            outRight = if (cueOn) mono else 0f
+                        }
+                        buffer[frame * 2] = outLeft.toInt().coerceIn(-32768, 32767).toShort()
+                        buffer[frame * 2 + 1] = outRight.toInt().coerceIn(-32768, 32767).toShort()
                         cursorFrames = (safePosition + currentRate).coerceIn(0.0, lastFrame.toDouble())
                     }
                 }

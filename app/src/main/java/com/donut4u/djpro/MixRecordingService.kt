@@ -104,6 +104,15 @@ class MixRecordingService : Service() {
                     FileOutputStream(file, true).use { stream ->
                         while (running) {
                             val count = recorder?.read(buffer, 0, buffer.size) ?: 0
+                            // Headphone split: record only the speaker (left) side.
+                            if (CueRouting.split) {
+                                var i = 0
+                                while (i + 3 < count) {
+                                    buffer[i + 2] = buffer[i]
+                                    buffer[i + 3] = buffer[i + 1]
+                                    i += 4
+                                }
+                            }
                             if (count > 0) stream.write(buffer, 0, count)
                             else if (count < 0 && running) throw IllegalStateException("Audio capture read failed: $count")
                         }
