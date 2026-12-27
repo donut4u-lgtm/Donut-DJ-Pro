@@ -198,7 +198,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildScreen() {
         val screenWidthDp = resources.configuration.screenWidthDp.coerceAtLeast(320)
-        val mixerWidthDp = (screenWidthDp * 0.30f).toInt().coerceIn(150, 300)
+        val mixerWidthDp = (screenWidthDp * 0.34f).toInt().coerceIn(170, 340)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(2))
@@ -301,40 +301,41 @@ class MainActivity : AppCompatActivity() {
         for (i in 0..1) {
             val accent = if (i == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
             mixer.addView(WaveformView(this, accent, player(i), { bpm[i] }, { beatgridOffsetMs[i] }).apply { tag = "waveform_" + i },
-                LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(3) })
+                LinearLayout.LayoutParams(-1, dp(58)))
+            // Level meter under each waveform.
+            mixer.addView(VuMeterView(this).apply { tag = "vu_" + i },
+                LinearLayout.LayoutParams(-1, dp(11)).apply { topMargin = dp(2); bottomMargin = dp(3) })
         }
         val channels = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         channels.addView(channelStrip("A", 0), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(2) })
         channels.addView(channelStrip("B", 1), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(2) })
         mixer.addView(channels)
-        mixer.addView(TextView(this).apply {
-            text = "MASTER"
-            textSize = 9f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(2), 0, 0)
-        })
+        fun sliderRow(label: String, bar: SeekBar) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(TextView(this).apply {
+                text = label
+                textSize = 8f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+            }, LinearLayout.LayoutParams(dp(62), -2))
+            row.addView(bar, LinearLayout.LayoutParams(0, dp(30), 1f))
+            mixer.addView(row)
+        }
         master = SeekBar(this).apply {
             max = 100
             progress = getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE).getInt("master", 85).coerceIn(0, 100)
             setOnSeekBarChangeListener(volumeListener)
         }
-        mixer.addView(master, LinearLayout.LayoutParams(-1, dp(28)))
-        mixer.addView(TextView(this).apply {
-            text = "CROSSFADER"
-            textSize = 8f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(176, 188, 205))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, 0)
-        })
+        sliderRow("MASTER", master)
         crossfader = SeekBar(this).apply {
             max = 100
             progress = getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE).getInt("crossfader", 50).coerceIn(0, 100)
             setOnSeekBarChangeListener(volumeListener)
         }
-        mixer.addView(crossfader, LinearLayout.LayoutParams(-1, dp(28)))
+        sliderRow("A ◀▶ B", crossfader)
         lateinit var curveButton: Button
         curveButton = djButton("CROSSFADER: " + if (equalPowerCrossfade) "EQUAL POWER" else "LINEAR", Color.rgb(190, 205, 225)) {
             equalPowerCrossfade = !equalPowerCrossfade
@@ -362,7 +363,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Deck " + (if (masterDeck == 0) "A" else "B") + " is the sync master", Toast.LENGTH_SHORT).show()
         }
         refreshSyncMasterButton()
-        mixer.addView(syncMasterButton)
+        box(0, "BPM").addView(syncMasterButton)
         mixRecordButton = djButton("●  RECORD MIX", Color.rgb(255, 48, 132)) {
             if (Build.VERSION.SDK_INT < 29) {
                 Toast.makeText(this, "Mix recording requires Android 10 or newer", Toast.LENGTH_LONG).show()
@@ -456,7 +457,7 @@ class MainActivity : AppCompatActivity() {
                 override fun onStopTrackingTouch(bar: SeekBar?) {}
             })
         })
-        panel.addView(VinylView(this, accent, player, scratchDecks[index]), LinearLayout.LayoutParams(-1, 0, 1f))
+        panel.addView(VinylView(this, accent, player, scratchDecks[index]).apply { tag = "vinyl_" + index }, LinearLayout.LayoutParams(-1, 0, 1f))
         val loadRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         loadRow.addView(djButton("＋ FILE", accent) {
             if (index == 0) pickA.launch(arrayOf("audio/*")) else pickB.launch(arrayOf("audio/*"))
@@ -1037,6 +1038,7 @@ class MainActivity : AppCompatActivity() {
             if (time != null) time.text = clock(p.currentPosition) + " / " + clock(p.duration)
             root.findViewWithTag<WaveformView>("waveform_" + i)?.setPlayhead(if (p.duration > 0 && p.duration != androidx.media3.common.C.TIME_UNSET) p.currentPosition.toFloat() / p.duration else 0f)
             updateSyncPhaseDisplay(i)
+            updateLevel(i)
             if (p.duration > 0L && p.duration != androidx.media3.common.C.TIME_UNSET) {
                 val position = (p.currentPosition * 1000L / p.duration).toInt().coerceIn(0, 1000)
                 if (seek != null && !seek.isPressed) seek.progress = position
@@ -1057,6 +1059,21 @@ class MainActivity : AppCompatActivity() {
                 } else Color.rgb(150, 165, 185))
             }
         }
+    }
+
+    private fun updateLevel(index: Int) {
+        val p = player(index)
+        val peaks = waveformData[index]
+        var level = 0f
+        if (p.isPlaying && p.volume > 0f && peaks != null && peaks.isNotEmpty() &&
+            p.duration > 0L && p.duration != androidx.media3.common.C.TIME_UNSET) {
+            val at = (p.currentPosition.toDouble() / p.duration * peaks.size).toInt().coerceIn(0, peaks.lastIndex)
+            val peak = peaks[at].coerceIn(0f, 1f)
+            // Squared so loud songs still visibly move; volume scales the result.
+            level = peak * peak * (0.4f + 0.6f * p.volume)
+        }
+        root.findViewWithTag<VuMeterView>("vu_" + index)?.push(level)
+        root.findViewWithTag<VinylView>("vinyl_" + index)?.pulse(level)
     }
 
     private fun refreshHotCueButtons(index: Int) {
@@ -2184,6 +2201,38 @@ class MainActivity : AppCompatActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
 
+    /** Radio-station style LED meter: green, yellow, then red, with a falling peak mark. */
+    private class VuMeterView(context: android.content.Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var level = 0f
+        private var hold = 0f
+        fun push(value: Float) {
+            val next = maxOf(value.coerceIn(0f, 1f), level * 0.8f).let { if (it < 0.01f) 0f else it }
+            val nextHold = maxOf(next, hold - 0.025f)
+            if (next == level && nextHold == hold) return
+            level = next
+            hold = nextHold
+            invalidate()
+        }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val count = 24
+            val cell = width.toFloat() / count
+            val gap = cell * 0.18f
+            val peakCell = (hold * count).toInt().coerceAtMost(count - 1)
+            for (i in 0 until count) {
+                val color = when {
+                    i >= 20 -> Color.rgb(255, 60, 70)
+                    i >= 15 -> Color.rgb(255, 200, 50)
+                    else -> Color.rgb(40, 235, 120)
+                }
+                val lit = i < (level * count).toInt() || (hold > 0.01f && i == peakCell)
+                paint.color = if (lit) color else Color.argb(45, Color.red(color), Color.green(color), Color.blue(color))
+                canvas.drawRect(i * cell, 0f, (i + 1) * cell - gap, height.toFloat(), paint)
+            }
+        }
+    }
+
     private class WaveformView(
         context: android.content.Context,
         private val accent: Int,
@@ -2313,6 +2362,13 @@ class MainActivity : AppCompatActivity() {
     ) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var rotation = 0f
+        private var glow = 0f
+        fun pulse(value: Float) {
+            val next = maxOf(value, glow * 0.75f).let { if (it < 0.01f) 0f else it }
+            if (next == glow) return
+            glow = next
+            invalidate()
+        }
         private var lastFrame = 0L
         private var lastAngle = 0f
         private var accumulatedAngle = 0f
@@ -2339,6 +2395,12 @@ class MainActivity : AppCompatActivity() {
             paint.color = Color.rgb(2, 4, 12)
             canvas.drawCircle(cx, cy, radius + dp(7f), paint)
             paint.style = Paint.Style.STROKE
+            if (glow > 0f) {
+                paint.strokeWidth = dp(3f) + dp(9f) * glow
+                paint.color = Color.argb((40 + 150 * glow).toInt().coerceIn(0, 255),
+                    Color.red(accent), Color.green(accent), Color.blue(accent))
+                canvas.drawCircle(cx, cy, radius + dp(5f), paint)
+            }
             paint.strokeWidth = dp(3f)
             paint.color = accent
             canvas.drawCircle(cx, cy, radius + dp(3f), paint)
