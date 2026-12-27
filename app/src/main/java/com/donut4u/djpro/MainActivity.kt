@@ -710,6 +710,14 @@ class MainActivity : AppCompatActivity() {
             adjustLoopLength(index, 2f)
         }, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
         panel.addView(loopAdjustRow)
+        val loopShiftRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        loopShiftRow.addView(djButton("◀ SHIFT 1 BEAT", accent) {
+            shiftLoop(index, -1)
+        }, LinearLayout.LayoutParams(0, dp(32), 1f))
+        loopShiftRow.addView(djButton("SHIFT 1 BEAT ▶", accent) {
+            shiftLoop(index, 1)
+        }, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
+        panel.addView(loopShiftRow)
         panel.addView(djButton("EXIT LOOP", Color.rgb(225, 175, 80)) {
             val wasActive = loopActive[index]
             loopActive[index] = false
@@ -1640,6 +1648,36 @@ class MainActivity : AppCompatActivity() {
         }
         refreshTrackStatus()
         Toast.makeText(this, if (factor < 1f) "Loop length halved" else "Loop length doubled", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun shiftLoop(index: Int, direction: Int) {
+        val p = player(index)
+        if (p.mediaItemCount == 0 || p.duration <= 0L ||
+            p.duration == androidx.media3.common.C.TIME_UNSET) {
+            Toast.makeText(this, "Load a track before shifting a loop", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val start = loopStart[index]
+        val end = loopEnd[index]
+        if (start < 0L || end <= start) {
+            Toast.makeText(this, "Set a loop before shifting it", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val beatMs = (60000.0 / bpm[index].coerceIn(60f, 200f)).toLong().coerceAtLeast(1L)
+        val length = end - start
+        val maxStart = (p.duration - length).coerceAtLeast(0L)
+        val newStart = (start + direction.toLong() * beatMs).coerceIn(0L, maxStart)
+        if (newStart == start) {
+            Toast.makeText(this, "Loop is at the track boundary", Toast.LENGTH_SHORT).show()
+            return
+        }
+        loopStart[index] = newStart
+        loopEnd[index] = newStart + length
+        if (loopActive[index]) {
+            p.seekTo(newStart)
+            p.play()
+        }
+        refreshTrackStatus()
     }
 
     private fun setBeatLoop(index: Int, beats: Int) {
