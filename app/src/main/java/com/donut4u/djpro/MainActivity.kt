@@ -188,7 +188,11 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             if (isFinishing || isDestroyed) return
             refreshTrackStatus()
-            handler.postDelayed(this, 500)
+            // Keep the waveform playhead visually locked to playback while
+            // avoiding a constant high-frequency UI refresh when both decks pause.
+            val playbackActive = (this@MainActivity::deckA.isInitialized && deckA.isPlaying) ||
+                (this@MainActivity::deckB.isInitialized && deckB.isPlaying)
+            handler.postDelayed(this, if (playbackActive) 50L else 250L)
         }
     }
 
@@ -1004,9 +1008,9 @@ class MainActivity : AppCompatActivity() {
             }
             if (time != null) time.text = clock(p.currentPosition) + " / " + clock(p.duration)
             root.findViewWithTag<WaveformView>("waveform_" + i)?.setPlayhead(if (p.duration > 0 && p.duration != androidx.media3.common.C.TIME_UNSET) p.currentPosition.toFloat() / p.duration else 0f)
-            if (seek != null && p.duration > 0 && !seek.isPressed) {
-                val position = (p.currentPosition * 1000 / p.duration).toInt().coerceIn(0, 1000)
-                seek.progress = position
+            if (p.duration > 0L && p.duration != androidx.media3.common.C.TIME_UNSET) {
+                val position = (p.currentPosition * 1000L / p.duration).toInt().coerceIn(0, 1000)
+                if (seek != null && !seek.isPressed) seek.progress = position
                 if (overviewSeek != null && !overviewSeek.isPressed) overviewSeek.progress = position
             }
             root.findViewWithTag<TextView>("loop_info_" + i)?.apply {
