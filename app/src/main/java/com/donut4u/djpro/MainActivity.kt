@@ -559,7 +559,11 @@ class MainActivity : AppCompatActivity() {
         }
         transport.addView(cuePreviewButton, LinearLayout.LayoutParams(0, dp(36), 1f))
         transport.addView(djButton("▶", Color.WHITE) {
-            if (player.isPlaying) player.pause() else player.play()
+            if (player.isPlaying) player.pause() else {
+                if (player.playbackState == androidx.media3.common.Player.STATE_IDLE) player.prepare()
+                if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) player.seekTo(0)
+                player.play()
+            }
         }.apply { tag = "deck_play_" + index }, LinearLayout.LayoutParams(0, dp(36), 1.25f))
         transport.addView(djButton("STOP", accent) { player.pause(); player.seekTo(0) }, LinearLayout.LayoutParams(0, dp(36), 1f))
         panel.addView(transport)
@@ -1432,6 +1436,11 @@ class MainActivity : AppCompatActivity() {
     private fun attachDeckStatusListeners() {
         for (index in 0..1) {
             player(index).addListener(object : androidx.media3.common.Player.Listener {
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    Toast.makeText(this@MainActivity, "Deck " + (if (index == 0) "A" else "B") +
+                        " error: " + error.errorCodeName + ". Tap ▶ to retry.", Toast.LENGTH_LONG).show()
+                    updateDeckStatus(index)
+                }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     updateDeckStatus(index)
                 }
@@ -1480,13 +1489,6 @@ class MainActivity : AppCompatActivity() {
             ): androidx.media3.exoplayer.audio.AudioSink {
                 return DefaultAudioSink.Builder(context)
                     .setAudioProcessors(arrayOf<AudioProcessor>(processor))
-                    // Shorter output buffer so faders respond quickly in split mode.
-                    .setAudioTrackBufferSizeProvider(
-                        androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider.Builder()
-                            .setMinPcmBufferDurationUs(150_000)
-                            .setMaxPcmBufferDurationUs(250_000)
-                            .setPcmBufferMultiplicationFactor(2)
-                            .build())
                     .build()
             }
         }
