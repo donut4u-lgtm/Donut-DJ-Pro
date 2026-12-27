@@ -637,7 +637,7 @@ class MainActivity : AppCompatActivity() {
         val performancePrefs = getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE)
         panel.addView(TextView(this).apply {
             tag = "pitch_readout_" + index
-            text = String.format(Locale.US, "PITCH: %+0.2f%%", ((performancePrefs.getInt("d" + index + "_pitch", 100).coerceIn(0, 200) - 100) / 100f) * pitchRange[index] * 100f)
+            text = String.format(Locale.US, "PITCH: %+.2f%%", ((performancePrefs.getInt("d" + index + "_pitch", 100).coerceIn(0, 200) - 100) / 100f) * pitchRange[index] * 100f)
             textSize = 9f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(accent)
@@ -654,7 +654,7 @@ class MainActivity : AppCompatActivity() {
                 override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
                     applyPitch(index, value)
                     root.findViewWithTag<TextView>("pitch_readout_" + index)?.text =
-                        String.format(Locale.US, "PITCH: %+0.2f%%", ((value - 100) / 100f) * pitchRange[index] * 100f)
+                        String.format(Locale.US, "PITCH: %+.2f%%", ((value - 100) / 100f) * pitchRange[index] * 100f)
                     if (fromUser) performancePrefs.edit().putInt("d" + index + "_pitch", value).apply()
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
