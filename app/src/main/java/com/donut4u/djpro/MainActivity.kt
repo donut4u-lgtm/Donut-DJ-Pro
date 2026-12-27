@@ -398,6 +398,7 @@ class MainActivity : AppCompatActivity() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(TextView(this).apply {
             text = if (index == 0) "01  DECK A" else "02  DECK B"
+            maxLines = 1
             textSize = 12f
             typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
             setTextColor(accent)
@@ -405,6 +406,7 @@ class MainActivity : AppCompatActivity() {
         top.addView(TextView(this).apply {
             tag = "deck_status_" + index
             text = "●  EMPTY"
+            maxLines = 1
             textSize = 8f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Color.rgb(163, 177, 193))
@@ -413,6 +415,7 @@ class MainActivity : AppCompatActivity() {
         top.addView(TextView(this).apply {
             tag = "bpm_label_" + index
             text = bpm[index].toInt().toString() + " BPM"
+            maxLines = 1
             textSize = 9f
             setTextColor(Color.rgb(154, 168, 187))
             gravity = Gravity.CENTER
@@ -1390,7 +1393,7 @@ class MainActivity : AppCompatActivity() {
             deckPlayer.playbackState == androidx.media3.common.Player.STATE_ENDED -> "●  ENDED"
             else -> "●  PAUSED"
         }
-        val masterLabel = if (index == masterDeck) "  •  SYNC MASTER" else ""
+        val masterLabel = if (index == masterDeck) "  ★" else ""
         root.findViewWithTag<TextView>("deck_status_" + index)?.apply {
             text = status + masterLabel
             setTextColor(when {
