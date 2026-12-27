@@ -376,6 +376,8 @@ class MainActivity : AppCompatActivity() {
             getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
                 .putInt("sync_master_deck", masterDeck).apply()
             refreshSyncMasterButton()
+            updateDeckStatus(0)
+            updateDeckStatus(1)
             Toast.makeText(this, "Deck " + (if (masterDeck == 0) "A" else "B") + " is the sync master", Toast.LENGTH_SHORT).show()
         }
         refreshSyncMasterButton()
@@ -1291,11 +1293,13 @@ class MainActivity : AppCompatActivity() {
             deckPlayer.playbackState == androidx.media3.common.Player.STATE_ENDED -> "●  ENDED"
             else -> "●  PAUSED"
         }
+        val masterLabel = if (index == masterDeck) "  •  SYNC MASTER" else ""
         root.findViewWithTag<TextView>("deck_status_" + index)?.apply {
-            text = status
+            text = status + masterLabel
             setTextColor(when {
                 status.contains("PLAYING") -> if (index == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
                 status.contains("LOADING") -> Color.rgb(255, 190, 70)
+                index == masterDeck -> Color.rgb(255, 205, 90)
                 else -> Color.rgb(163, 177, 193)
             })
         }
