@@ -155,6 +155,7 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         restoreDeckFxMemory()
         restoreMixerMemory()
+        restorePerformanceMemory()
         deckA = createDeckPlayer(0)
         deckB = createDeckPlayer(1)
         val samplerMemory = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
@@ -546,15 +547,17 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(5), 0, 0)
         })
+        val performancePrefs = getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE)
         val pitchSeek = SeekBar(this).apply {
             tag = "pitch_seek_" + index
             max = 200
-            progress = 100
+            progress = performancePrefs.getInt("d" + index + "_pitch", 100).coerceIn(0, 200)
             progressTintList = android.content.res.ColorStateList.valueOf(accent)
             thumbTintList = android.content.res.ColorStateList.valueOf(accent)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
                     applyPitch(index, value)
+                    if (fromUser) performancePrefs.edit().putInt("d" + index + "_pitch", value).apply()
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
                 override fun onStopTrackingTouch(bar: SeekBar?) {}
@@ -565,6 +568,7 @@ class MainActivity : AppCompatActivity() {
         listOf(8, 16, 50).forEach { range ->
             pitchRanges.addView(djButton("±" + range + "%", accent) {
                 pitchRange[index] = range / 100f
+                performancePrefs.edit().putInt("d" + index + "_pitch_range", range).apply()
                 applyPitch(index, pitchSeek.progress)
             }, LinearLayout.LayoutParams(0, dp(32), 1f).apply {
                 if (range != 8) leftMargin = dp(3)
@@ -638,6 +642,8 @@ class MainActivity : AppCompatActivity() {
             setOnFocusChangeListener { _, focused ->
                 if (!focused) {
                     bpm[index] = text.toString().toFloatOrNull()?.coerceIn(60f, 200f) ?: 120f
+                    getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
+                        .putFloat("d" + index + "_bpm", bpm[index]).apply()
                     root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
                         "33⅓ RPM     •     " + bpm[index].toInt() + " BPM"
                 }
@@ -891,6 +897,15 @@ class MainActivity : AppCompatActivity() {
     private fun restoreMixerMemory() {
         val prefs = getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE)
         equalPowerCrossfade = prefs.getBoolean("equal_power", true)
+    }
+
+    private fun restorePerformanceMemory() {
+        val prefs = getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE)
+        for (deck in 0..1) {
+            bpm[deck] = prefs.getFloat("d" + deck + "_bpm", 120f).coerceIn(60f, 200f)
+            pitchRange[deck] = prefs.getInt("d" + deck + "_pitch_range", 8)
+                .coerceIn(8, 50).let { it / 100f }
+        }
     }
 
     private fun applyVolumes() {
@@ -1394,8 +1409,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateDetectedBpm(index: Int, value: Float) {
-        bpm[index] = value
-        root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(value.toInt().toString())
+        bpm[index] = value.coerceIn(60f, 200f)
+        getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
+            .putFloat("d" + index + "_bpm", bpm[index]).apply()
+        root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(bpm[index].toInt().toString())
         root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
             "33⅓ RPM     •     " + value.toInt() + " BPM  •  AUTO"
         Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
@@ -1418,6 +1435,8 @@ class MainActivity : AppCompatActivity() {
                 val valid = tapIntervals[index].filter { it > 0L }
                 val average = valid.average()
                 bpm[index] = (60000.0 / average).toFloat().coerceIn(60f, 200f)
+                getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
+                    .putFloat("d" + index + "_bpm", bpm[index]).apply()
                 root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(bpm[index].toInt().toString())
                 root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
                     "33⅓ RPM     •     " + bpm[index].toInt() + " BPM"
