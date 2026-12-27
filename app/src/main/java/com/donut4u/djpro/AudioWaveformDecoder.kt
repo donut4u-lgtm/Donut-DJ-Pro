@@ -15,38 +15,73 @@ import kotlin.math.max
  */
 internal object AudioWaveformDecoder {
     fun estimateBpm(peaks: FloatArray, durationMs: Long): Float? {
-        if (peaks.size < 64 || durationMs <= 0L) return null
-        val stepMs = durationMs.toDouble() / peaks.size
+        if (peaks.size < 128 || durationMs <= 0L) return null
+
+        // Build a smoothed positive-onset envelope. Smoothing suppresses tiny
+        // codec/waveform fluctuations while retaining rhythmic transients.
         val onset = FloatArray(peaks.size)
-        var mean = 0f
-        for (i in 1 until peaks.size) {
-            val rise = (peaks[i] - peaks[i - 1]).coerceAtLeast(0f)
+        var mean = 0.0
+        for (i in 2 until peaks.size) {
+            val local = (peaks[i] + peaks[i - 1]) * 0.5f
+            val previous = (peaks[i - 1] + peaks[i - 2]) * 0.5f
+            val rise = (local - previous).coerceAtLeast(0f)
             onset[i] = rise
             mean += rise
         }
         mean /= peaks.size
-        if (mean < 0.0001f) return null
-        for (i in onset.indices) onset[i] -= mean
-        var bestLag = 0
-        var bestScore = Double.NEGATIVE_INFINITY
-        val minLag = (60000.0 / 180.0 / stepMs).toInt().coerceAtLeast(1)
+        if (mean < 0.0001) return null
+        for (i in onset.indices) onset[i] = (onset[i] - mean.toFloat()).coerceAtLeast(0f)
+
+        val stepMs = durationMs.toDouble() / peaks.size
+        val minLag = kotlin.math.ceil(60000.0 / 180.0 / stepMs).toInt().coerceAtLeast(1)
         val maxLag = (60000.0 / 60.0 / stepMs).toInt().coerceAtMost(peaks.size / 2)
         if (maxLag <= minLag) return null
+
+        var bestLag = 0
+        var bestScore = 0.0
         for (lag in minLag..maxLag) {
-            var score = 0.0
-            var energy = 0.0
-            for (i in lag until onset.size) {
-                score += onset[i].toDouble() * onset[i - lag]
-                energy += onset[i].toDouble() * onset[i]
+            var correlation = 0.0
+            var leftEnergy = 0.0
+            var rightEnergy = 0.0
+            var i = lag
+            while (i < onset.size) {
+                val a = onset[i].toDouble()
+                val b = onset[i - lag].toDouble()
+                correlation += a * b
+                leftEnergy += a * a
+                rightEnergy += b * b
+                i++
             }
-            val normalized = if (energy > 0.0) score / energy else 0.0
-            if (normalized > bestScore) {
-                bestScore = normalized
+            val denominator = kotlin.math.sqrt(leftEnergy * rightEnergy)
+            val score = if (denominator > 1e-12) correlation / denominator else 0.0
+            if (score > bestScore) {
+                bestScore = score
                 bestLag = lag
             }
         }
-        if (bestLag == 0 || bestScore < 0.015) return null
-        return (60000.0 / (bestLag * stepMs)).toFloat().coerceIn(60f, 180f)
+        if (bestLag == 0 || bestScore < 0.08) return null
+
+        // Check half/double-tempo alternatives. Prefer the slower candidate
+        // only when its correlation is nearly as strong, reducing octave errors.
+        val candidates = listOf(bestLag * 2, bestLag / 2)
+            .filter { it in minLag..maxLag && it != bestLag }
+        var chosenLag = bestLag
+        for (candidate in candidates) {
+            var correlation = 0.0
+            var leftEnergy = 0.0
+            var rightEnergy = 0.0
+            for (i in candidate until onset.size) {
+                val a = onset[i].toDouble()
+                val b = onset[i - candidate].toDouble()
+                correlation += a * b
+                leftEnergy += a * a
+                rightEnergy += b * b
+            }
+            val denominator = kotlin.math.sqrt(leftEnergy * rightEnergy)
+            val score = if (denominator > 1e-12) correlation / denominator else 0.0
+            if (candidate > chosenLag && score >= bestScore * 0.92) chosenLag = candidate
+        }
+        return (60000.0 / (chosenLag * stepMs)).toFloat().coerceIn(60f, 180f)
     }
 
     fun decode(context: Context, uri: Uri): FloatArray {
