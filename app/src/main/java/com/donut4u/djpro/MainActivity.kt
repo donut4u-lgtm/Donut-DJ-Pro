@@ -1470,27 +1470,41 @@ class MainActivity : AppCompatActivity() {
 
     private fun player(index: Int) = if (index == 0) deckA else deckB
     private fun sectionTitle(value: String) = TextView(this).apply {
-        text = value
+        text = "✦  " + value
         textSize = 12f
-        typeface = android.graphics.Typeface.DEFAULT_BOLD
-        setTextColor(Color.rgb(205, 215, 230))
-        setPadding(2, 13, 2, 3)
+        letterSpacing = 0.07f
+        typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
+        setTextColor(Color.rgb(95, 224, 255))
+        setShadowLayer(dp(5).toFloat(), 0f, 0f, Color.rgb(0, 130, 210))
+        setPadding(2, 13, 2, 4)
     }
     private fun djButton(value: String, accent: Int, action: () -> Unit) = Button(this).apply {
         text = value
         textSize = 9f
-        letterSpacing = 0.04f
+        letterSpacing = 0.055f
         isAllCaps = false
         minHeight = dp(34)
         minimumHeight = dp(34)
         setPadding(dp(5), dp(3), dp(5), dp(3))
         typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
         setTextColor(accent)
-        background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(Color.rgb(22, 30, 52))
-            cornerRadius = dp(8).toFloat()
-            setStroke(dp(1), if (accent == Color.WHITE) Color.rgb(83, 99, 119) else accent)
+        val base = Color.rgb(18, 25, 45)
+        val tint = if (accent == Color.WHITE) Color.rgb(83, 99, 119) else accent
+        fun blend(channelBase: Int, channelAccent: Int) =
+            (channelBase * 0.78f + channelAccent * 0.22f).toInt().coerceIn(0, 255)
+        val glowSurface = Color.rgb(
+            blend(Color.red(base), Color.red(tint)),
+            blend(Color.green(base), Color.green(tint)),
+            blend(Color.blue(base), Color.blue(tint))
+        )
+        background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(glowSurface, base, Color.rgb(10, 15, 30))
+        ).apply {
+            cornerRadius = dp(9).toFloat()
+            setStroke(dp(1), tint)
         }
+        elevation = dp(2).toFloat()
         stateListAnimator = null
         setOnClickListener { action() }
     }
