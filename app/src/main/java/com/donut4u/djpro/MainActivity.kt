@@ -563,12 +563,12 @@ class MainActivity : AppCompatActivity() {
                         player.play()
                     }
                 }
+                cueButton.tag = "hot_cue_" + index + "_" + cue
                 cueButton.setOnLongClickListener {
                     if (cuePoints[cue] > 0L) {
                         cuePoints[cue] = 0L
                         saveCueMemory(index)
-                        cueButton.text = "HOT CUE " + (cue + 1)
-                        cueButton.setTextColor(accent)
+                        refreshHotCueButtons(index)
                         Toast.makeText(this@MainActivity, "Hot cue " + (cue + 1) + " cleared", Toast.LENGTH_SHORT).show()
                     }
                     true
@@ -582,6 +582,7 @@ class MainActivity : AppCompatActivity() {
         panel.addView(djButton("CLEAR HOT CUES", Color.rgb(190, 198, 210)) {
             cuePoints.fill(0L)
             saveCueMemory(index)
+            refreshHotCueButtons(index)
             Toast.makeText(this@MainActivity, "Deck cues cleared", Toast.LENGTH_SHORT).show()
         })
         panel.addView(TextView(this).apply {
@@ -848,6 +849,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun refreshHotCueButtons(index: Int) {
+        val points = if (index == 0) cueA else cueB
+        val accent = if (index == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
+        for (cue in points.indices) {
+            root.findViewWithTag<Button>("hot_cue_" + index + "_" + cue)?.apply {
+                text = if (points[cue] > 0L) "● CUE " + (cue + 1) else "HOT CUE " + (cue + 1)
+                setTextColor(if (points[cue] > 0L) Color.rgb(255, 190, 70) else accent)
+            }
+        }
+    }
+
     private fun cueMemoryKey(uri: Uri): String {
         val encoded = Base64.encodeToString(
             uri.toString().toByteArray(Charsets.UTF_8),
@@ -910,6 +922,7 @@ class MainActivity : AppCompatActivity() {
         }
         trackDurationMs[index] = durationMs
         restoreCueMemory(index, uri, durationMs)
+        refreshHotCueButtons(index)
         val mediaMetadata = MediaMetadata.Builder().setTitle(title).setArtist(artist).build()
         p.setMediaItem(MediaItem.Builder().setUri(uri).setMediaMetadata(mediaMetadata).build())
         p.prepare()
