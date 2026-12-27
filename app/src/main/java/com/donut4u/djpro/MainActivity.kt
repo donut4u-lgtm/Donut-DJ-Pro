@@ -193,6 +193,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildScreen() {
+        val screenWidthDp = resources.configuration.screenWidthDp.coerceAtLeast(320)
+        val compactLayout = screenWidthDp < 600
+        val mixerWidthDp = (screenWidthDp * 0.19f).toInt().coerceIn(116, 154)
+        val platterHeightDp = (screenWidthDp * 0.205f).toInt().coerceIn(132, 176)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(6), dp(8), dp(8))
@@ -215,12 +219,14 @@ class MainActivity : AppCompatActivity() {
             typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
             setTextColor(Color.rgb(0, 245, 210))
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(TextView(this).apply {
-            text = "DUAL DECK PERFORMANCE SYSTEM   •   33⅓ RPM"
-            textSize = 9f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(145, 160, 181))
-        })
+        if (!compactLayout) {
+            header.addView(TextView(this).apply {
+                text = "DUAL DECK PERFORMANCE SYSTEM   •   33⅓ RPM"
+                textSize = 9f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(Color.rgb(145, 160, 181))
+            })
+        }
         root.addView(header)
 
         val overview = LinearLayout(this).apply {
@@ -273,7 +279,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(6), 0, dp(6))
         }
         console.addView(deckPanel(0, true), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
-        console.addView(buildCenterMixer(), LinearLayout.LayoutParams(dp(154), -2).apply {
+        console.addView(buildCenterMixer(), LinearLayout.LayoutParams(dp(mixerWidthDp), -2).apply {
             leftMargin = dp(2); rightMargin = dp(2)
         })
         console.addView(deckPanel(1, true), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) })
@@ -443,7 +449,9 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(5), 0, dp(3))
         })
         if (showPlatter) {
-            panel.addView(VinylView(this, accent, player, scratchDecks[index]), LinearLayout.LayoutParams(-1, dp(164)))
+            val platterHeight = (resources.configuration.screenWidthDp * 0.205f)
+                .toInt().coerceIn(132, 176)
+            panel.addView(VinylView(this, accent, player, scratchDecks[index]), LinearLayout.LayoutParams(-1, dp(platterHeight)))
         } else {
             panel.addView(TextView(this).apply {
                 text = if (index == 0) "DECK A" else "DECK B"
