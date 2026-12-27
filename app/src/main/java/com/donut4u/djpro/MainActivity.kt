@@ -678,6 +678,7 @@ class MainActivity : AppCompatActivity() {
                 loopActive[index] = false
                 loopStart[index] = player.currentPosition.coerceIn(0L, player.duration - 1L)
                 loopEnd[index] = -1L
+                saveLoopMemory(index)
                 Toast.makeText(this, "Loop IN set", Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(0, dp(34), 1f))
@@ -688,6 +689,7 @@ class MainActivity : AppCompatActivity() {
             } else if (loopStart[index] >= 0L && player.currentPosition > loopStart[index]) {
                 loopEnd[index] = player.currentPosition.coerceAtMost(player.duration)
                 loopActive[index] = true
+                saveLoopMemory(index)
                 startLoopMonitor()
                 player.seekTo(loopStart[index])
                 player.play()
@@ -751,6 +753,7 @@ class MainActivity : AppCompatActivity() {
             loopActive[index] = false
             loopStart[index] = -1L
             loopEnd[index] = -1L
+            saveLoopMemory(index)
             if (wasActive) Toast.makeText(this, "Loop exited", Toast.LENGTH_SHORT).show()
         })
         panel.addView(TextView(this).apply {
@@ -976,6 +979,33 @@ class MainActivity : AppCompatActivity() {
         for (i in points.indices) points[i] = validPosition(values[i + 1])
     }
 
+    private fun saveLoopMemory(index: Int) {
+        val uriText = loadedTrackUris[index] ?: return
+        val prefs = getSharedPreferences("donut_dj_loop_memory", MODE_PRIVATE).edit()
+        val key = cueMemoryKey(Uri.parse(uriText))
+        if (loopStart[index] >= 0L && loopEnd[index] > loopStart[index]) {
+            prefs.putString(key, loopStart[index].toString() + "," + loopEnd[index])
+        } else {
+            prefs.remove(key)
+        }
+        prefs.apply()
+    }
+
+    private fun restoreLoopMemory(index: Int, uri: Uri, durationMs: Long) {
+        val value = getSharedPreferences("donut_dj_loop_memory", MODE_PRIVATE)
+            .getString(cueMemoryKey(uri), null)?.split(",")
+        if (value == null || value.size != 2) return
+        val start = value[0].toLongOrNull() ?: return
+        val end = value[1].toLongOrNull() ?: return
+        val limit = durationMs.takeIf { it > 0L } ?: player(index).duration
+        if (start >= 0L && end > start && limit > 0L &&
+            limit != androidx.media3.common.C.TIME_UNSET && end <= limit) {
+            loopStart[index] = start
+            loopEnd[index] = end
+            loopActive[index] = false
+        }
+    }
+
     private fun loadTrack(index: Int, uri: Uri) {
         val p = player(index)
         cuePosition[index] = 0L
@@ -1006,6 +1036,7 @@ class MainActivity : AppCompatActivity() {
         }
         trackDurationMs[index] = durationMs
         restoreCueMemory(index, uri, durationMs)
+        restoreLoopMemory(index, uri, durationMs)
         refreshHotCueButtons(index)
         val mediaMetadata = MediaMetadata.Builder().setTitle(title).setArtist(artist).build()
         p.setMediaItem(MediaItem.Builder().setUri(uri).setMediaMetadata(mediaMetadata).build())
@@ -1670,6 +1701,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         loopEnd[index] = newEnd
+        saveLoopMemory(index)
         if (loopActive[index]) {
             p.seekTo(loopStart[index])
             p.play()
@@ -1738,6 +1770,7 @@ class MainActivity : AppCompatActivity() {
         }
         loopStart[index] = newStart
         loopEnd[index] = newStart + length
+        saveLoopMemory(index)
         if (loopActive[index]) {
             p.seekTo(newStart)
             p.play()
@@ -1758,6 +1791,7 @@ class MainActivity : AppCompatActivity() {
         loopStart[index] = start
         loopEnd[index] = end
         loopActive[index] = true
+        saveLoopMemory(index)
         startLoopMonitor()
         Toast.makeText(this, beats.toString() + "-beat loop active", Toast.LENGTH_SHORT).show()
     }
