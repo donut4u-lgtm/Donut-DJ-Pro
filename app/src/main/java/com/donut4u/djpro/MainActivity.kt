@@ -1672,21 +1672,28 @@ class MainActivity : AppCompatActivity() {
     private fun beatSync(index: Int) {
         val target = player(index)
         val reference = player(1 - index)
-        if (target.mediaItemCount == 0 || reference.mediaItemCount == 0) {
-            Toast.makeText(this, "Load tracks on both decks first", Toast.LENGTH_SHORT).show()
+        if (target.mediaItemCount == 0 || reference.mediaItemCount == 0 ||
+            target.duration <= 0L || reference.duration <= 0L ||
+            target.duration == androidx.media3.common.C.TIME_UNSET ||
+            reference.duration == androidx.media3.common.C.TIME_UNSET) {
+            Toast.makeText(this, "Load playable tracks on both decks first", Toast.LENGTH_SHORT).show()
             return
         }
-        val targetBeatMs = 60000.0 / bpm[index].coerceIn(60f, 200f)
-        val referenceBeatMs = 60000.0 / bpm[1 - index].coerceIn(60f, 200f)
-        val speed = (bpm[1 - index] / bpm[index]).coerceIn(0.5f, 2f)
-        target.playbackParameters = PlaybackParameters(speed)
-        val referencePhase = (reference.currentPosition % referenceBeatMs.toLong()).toDouble() / referenceBeatMs
-        val targetBeat = kotlin.math.round(target.currentPosition / targetBeatMs).toLong()
-        val aligned = (targetBeat * targetBeatMs + referencePhase * targetBeatMs).toLong()
-        if (target.duration > 0L && target.duration != androidx.media3.common.C.TIME_UNSET) {
-            target.seekTo(aligned.coerceIn(0L, target.duration))
-        }
-        Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") + " beat aligned", Toast.LENGTH_SHORT).show()
+        val targetBpm = bpm[index].coerceIn(60f, 200f).toDouble()
+        val referenceBpm = bpm[1 - index].coerceIn(60f, 200f).toDouble()
+        val targetBeatMs = 60000.0 / targetBpm
+        val referenceBeatMs = 60000.0 / referenceBpm
+        val speed = (referenceBpm / targetBpm).coerceIn(0.5, 2.0).toFloat()
+        val referencePhase = (reference.currentPosition.toDouble() % referenceBeatMs) / referenceBeatMs
+        val targetBeat = kotlin.math.round(target.currentPosition / targetBeatMs)
+        val aligned = (targetBeat * targetBeatMs + referencePhase * targetBeatMs)
+            .toLong().coerceIn(0L, target.duration)
+        target.playbackParameters = PlaybackParameters(speed, if (keyLockEnabled[index]) 1f else speed)
+        target.seekTo(aligned)
+        if (reference.isPlaying) target.play()
+        refreshTrackStatus()
+        Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
+            " tempo matched at " + referenceBpm.toInt() + " BPM", Toast.LENGTH_SHORT).show()
     }
 
     private fun updateDetectedBpm(index: Int, value: Float) {
