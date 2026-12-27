@@ -827,7 +827,7 @@ class MainActivity : AppCompatActivity() {
         })
         bpmRow.addView(EditText(this).apply {
             tag = "bpm_edit_" + index
-            setText(bpm[index].toInt().toString())
+            setText(String.format(Locale.US, "%.1f", bpm[index]))
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
             textSize = 11f
             setTextColor(Color.WHITE)
@@ -853,6 +853,16 @@ class MainActivity : AppCompatActivity() {
         bpmAdjustRow.addView(djButton("2×  DOUBLE BPM", accent) { adjustBpm(index, 2f) },
             LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(4) })
         panel.addView(bpmAdjustRow)
+        val bpmFineRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bpmFineRow.addView(djButton("−1.0 BPM", accent) { adjustBpmFine(index, -1f) },
+            LinearLayout.LayoutParams(0, dp(30), 1f))
+        bpmFineRow.addView(djButton("−0.1", accent) { adjustBpmFine(index, -0.1f) },
+            LinearLayout.LayoutParams(0, dp(30), 0.8f).apply { leftMargin = dp(3) })
+        bpmFineRow.addView(djButton("+0.1", accent) { adjustBpmFine(index, 0.1f) },
+            LinearLayout.LayoutParams(0, dp(30), 0.8f).apply { leftMargin = dp(3) })
+        bpmFineRow.addView(djButton("+1.0 BPM", accent) { adjustBpmFine(index, 1f) },
+            LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(3) })
+        panel.addView(bpmFineRow)
         val beatJumpRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         beatJumpRow.addView(djButton("◀ 4 BEATS", accent) { beatJump(index, -4) },
             LinearLayout.LayoutParams(0, dp(32), 1f))
@@ -1755,11 +1765,30 @@ class MainActivity : AppCompatActivity() {
         tapIntervals[index].fill(0L)
         getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
             .putFloat("d" + index + "_bpm", adjusted).apply()
-        root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(adjusted.toInt().toString())
+        root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(String.format(Locale.US, "%.1f", adjusted))
         root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
-            "33⅓ RPM     •     " + adjusted.toInt() + " BPM  •  MANUAL"
+            "33⅓ RPM     •     " + String.format(Locale.US, "%.1f", adjusted) + " BPM  •  MANUAL"
         Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
             " BPM: " + adjusted.toInt(), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun adjustBpmFine(index: Int, delta: Float) {
+        val adjusted = (bpm[index] + delta).coerceIn(60f, 200f)
+        if (adjusted == bpm[index]) {
+            Toast.makeText(this, "BPM limit reached (60–200)", Toast.LENGTH_SHORT).show()
+            return
+        }
+        bpm[index] = adjusted
+        lastTap[index] = 0L
+        tapCounts[index] = 0
+        tapIntervals[index].fill(0L)
+        getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
+            .putFloat("d" + index + "_bpm", adjusted).apply()
+        root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(String.format(Locale.US, "%.1f", adjusted))
+        root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
+            "33⅓ RPM     •     " + String.format(Locale.US, "%.1f", adjusted) + " BPM  •  FINE"
+        Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
+            " BPM: " + String.format(Locale.US, "%.1f", adjusted), Toast.LENGTH_SHORT).show()
     }
 
     private fun tapTempo(index: Int) {
@@ -1774,9 +1803,9 @@ class MainActivity : AppCompatActivity() {
                 bpm[index] = (60000.0 / average).toFloat().coerceIn(60f, 200f)
                 getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
                     .putFloat("d" + index + "_bpm", bpm[index]).apply()
-                root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(bpm[index].toInt().toString())
+                root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(String.format(Locale.US, "%.1f", bpm[index]))
                 root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
-                    "33⅓ RPM     •     " + bpm[index].toInt() + " BPM"
+                    "33⅓ RPM     •     " + String.format(Locale.US, "%.1f", bpm[index]) + " BPM"
                 Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
                     " tempo: " + bpm[index].toInt() + " BPM", Toast.LENGTH_SHORT).show()
             } else {
