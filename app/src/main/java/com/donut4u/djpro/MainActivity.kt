@@ -454,6 +454,15 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(5), 0, dp(3))
         })
+        panel.addView(TextView(this).apply {
+            tag = "sync_phase_" + index
+            text = if (index == masterDeck) "SYNC PHASE  •  MASTER" else "SYNC PHASE  •  WAITING"
+            textSize = 8f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(154, 168, 187))
+            setPadding(0, 0, 0, dp(4))
+        })
         if (showPlatter) {
             val platterHeight = (resources.configuration.screenWidthDp * 0.205f)
                 .toInt().coerceIn(132, 176)
@@ -1015,6 +1024,48 @@ class MainActivity : AppCompatActivity() {
             setStroke(dp(1), Color.rgb(43, 53, 68))
         }
 
+    private fun updateSyncPhaseDisplay(index: Int) {
+        val label = root.findViewWithTag<TextView>("sync_phase_" + index) ?: return
+        val reference = player(masterDeck)
+        val target = player(index)
+        if (index == masterDeck) {
+            label.text = "SYNC PHASE  •  MASTER"
+            label.setTextColor(Color.rgb(255, 205, 90))
+            return
+        }
+        if (reference.mediaItemCount == 0 || target.mediaItemCount == 0 ||
+            reference.duration <= 0L || target.duration <= 0L ||
+            reference.duration == androidx.media3.common.C.TIME_UNSET ||
+            target.duration == androidx.media3.common.C.TIME_UNSET) {
+            label.text = "SYNC PHASE  •  LOAD BOTH DECKS"
+            label.setTextColor(Color.rgb(154, 168, 187))
+            return
+        }
+        val referenceBeatMs = 60000.0 /
+            (bpm[masterDeck].coerceIn(60f, 200f).toDouble() * reference.playbackParameters.speed.coerceAtLeast(0.01f))
+        val targetBeatMs = 60000.0 /
+            (bpm[index].coerceIn(60f, 200f).toDouble() * target.playbackParameters.speed.coerceAtLeast(0.01f))
+        fun phase(position: Long, offset: Long, beatMs: Double): Double {
+            val value = (position.toDouble() - offset.toDouble()) % beatMs
+            return ((value + beatMs) % beatMs) / beatMs
+        }
+        val masterPhase = phase(reference.currentPosition, beatgridOffsetMs[masterDeck], referenceBeatMs)
+        val targetPhase = phase(target.currentPosition, beatgridOffsetMs[index], targetBeatMs)
+        var difference = targetPhase - masterPhase
+        if (difference > 0.5) difference -= 1.0
+        if (difference < -0.5) difference += 1.0
+        val degrees = (difference * 360.0).toInt()
+        val milliseconds = (difference * referenceBeatMs).toInt()
+        val magnitude = kotlin.math.abs(degrees)
+        label.text = "SYNC PHASE  •  " + (if (degrees > 0) "+" else "") +
+            degrees + "°  (" + (if (milliseconds > 0) "+" else "") + milliseconds + " ms)"
+        label.setTextColor(when {
+            magnitude <= 15 -> Color.rgb(65, 235, 150)
+            magnitude <= 45 -> Color.rgb(255, 195, 75)
+            else -> Color.rgb(255, 92, 112)
+        })
+    }
+
     private fun refreshTrackStatus() {
         for (i in 0..1) {
             val p = player(i)
@@ -1030,6 +1081,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (time != null) time.text = clock(p.currentPosition) + " / " + clock(p.duration)
             root.findViewWithTag<WaveformView>("waveform_" + i)?.setPlayhead(if (p.duration > 0 && p.duration != androidx.media3.common.C.TIME_UNSET) p.currentPosition.toFloat() / p.duration else 0f)
+            updateSyncPhaseDisplay(i)
             if (p.duration > 0L && p.duration != androidx.media3.common.C.TIME_UNSET) {
                 val position = (p.currentPosition * 1000L / p.duration).toInt().coerceIn(0, 1000)
                 if (seek != null && !seek.isPressed) seek.progress = position
