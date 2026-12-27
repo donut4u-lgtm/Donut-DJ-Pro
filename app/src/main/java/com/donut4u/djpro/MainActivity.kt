@@ -91,6 +91,7 @@ class MainActivity : AppCompatActivity() {
     private val loopRollResumeAt = LongArray(2)
     private val loopRollWasPlaying = BooleanArray(2)
     private val bpm = floatArrayOf(120f, 120f)
+    private var masterDeck = 0
     private val pitchRange = floatArrayOf(0.08f, 0.08f)
     private val keyLockEnabled = BooleanArray(2)
     private val lastTap = LongArray(2)
@@ -365,6 +366,20 @@ class MainActivity : AppCompatActivity() {
             crossfader.progress = 50
             applyVolumes()
         })
+        lateinit var syncMasterButton: Button
+        fun refreshSyncMasterButton() {
+            syncMasterButton.text = "SYNC MASTER: DECK " + if (masterDeck == 0) "A" else "B"
+            syncMasterButton.setTextColor(if (masterDeck == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132))
+        }
+        syncMasterButton = djButton("SYNC MASTER: DECK A", Color.rgb(0, 245, 210)) {
+            masterDeck = 1 - masterDeck
+            getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
+                .putInt("sync_master_deck", masterDeck).apply()
+            refreshSyncMasterButton()
+            Toast.makeText(this, "Deck " + (if (masterDeck == 0) "A" else "B") + " is the sync master", Toast.LENGTH_SHORT).show()
+        }
+        refreshSyncMasterButton()
+        mixer.addView(syncMasterButton)
         mixRecordButton = djButton("●  RECORD MIX", Color.rgb(255, 48, 132)) {
             if (Build.VERSION.SDK_INT < 29) {
                 Toast.makeText(this, "Mix recording requires Android 10 or newer", Toast.LENGTH_LONG).show()
@@ -1155,6 +1170,8 @@ class MainActivity : AppCompatActivity() {
                 .coerceIn(8, 50).let { it / 100f }
             keyLockEnabled[deck] = prefs.getBoolean("d" + deck + "_key_lock", false)
         }
+        masterDeck = prefs.getInt("sync_master_deck", 0).coerceIn(0, 1)
+        }
     }
 
     private fun applyVolumes() {
@@ -1676,8 +1693,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun beatSync(index: Int) {
+        if (index == masterDeck) {
+            Toast.makeText(this, "Deck " + (if (masterDeck == 0) "A" else "B") + " is the sync master — sync the other deck", Toast.LENGTH_SHORT).show()
+            return
+        }
         val target = player(index)
-        val reference = player(1 - index)
+        val reference = player(masterDeck)
         if (target.mediaItemCount == 0 || reference.mediaItemCount == 0 ||
             target.duration <= 0L || reference.duration <= 0L ||
             target.duration == androidx.media3.common.C.TIME_UNSET ||
@@ -1686,7 +1707,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val targetBpm = bpm[index].coerceIn(60f, 200f).toDouble()
-        val referenceBpm = bpm[1 - index].coerceIn(60f, 200f).toDouble()
+        val referenceBpm = bpm[masterDeck].coerceIn(60f, 200f).toDouble()
         val targetBeatMs = 60000.0 / targetBpm
         val referenceBeatMs = 60000.0 / referenceBpm
         val speed = (referenceBpm / targetBpm).coerceIn(0.5, 2.0).toFloat()
@@ -1699,7 +1720,7 @@ class MainActivity : AppCompatActivity() {
         if (reference.isPlaying) target.play()
         refreshTrackStatus()
         Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
-            " tempo matched at " + referenceBpm.toInt() + " BPM", Toast.LENGTH_SHORT).show()
+            " synced to master Deck " + (if (masterDeck == 0) "A" else "B") + " at " + referenceBpm.toInt() + " BPM", Toast.LENGTH_SHORT).show()
     }
 
     private fun updateDetectedBpm(index: Int, value: Float) {
