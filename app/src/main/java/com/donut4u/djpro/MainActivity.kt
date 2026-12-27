@@ -93,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     private val bpm = floatArrayOf(120f, 120f)
     // Positive offset moves the estimated beatgrid later in the track.
     private val beatgridOffsetMs = LongArray(2)
+    private val beatgridManuallyCalibrated = BooleanArray(2)
     private var masterDeck = 0
     private val pitchRange = floatArrayOf(0.08f, 0.08f)
     private val keyLockEnabled = BooleanArray(2)
@@ -905,6 +906,7 @@ class MainActivity : AppCompatActivity() {
         beatgridFineRow.addView(djButton("+100 ms", accent) { adjustBeatgridOffset(index, 100L) },
             LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(3) })
         panel.addView(beatgridFineRow)
+        panel.addView(djButton("SET BEAT AT PLAYHEAD", accent) { setBeatgridAtPlayhead(index) })
         panel.addView(djButton("RESET BEATGRID OFFSET", Color.WHITE) { resetBeatgridOffset(index) })
         val beatJumpRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         beatJumpRow.addView(djButton("◀ 4 BEATS", accent) { beatJump(index, -4) },
@@ -1235,13 +1237,13 @@ class MainActivity : AppCompatActivity() {
                     if (detected != null) {
                         updateDetectedBpm(index, detected)
                         // Auto-align only tracks without a saved manual beatgrid correction.
-                        if (beatgridOffsetMs[index] == 0L && peaks != null) {
+                        if (!beatgridManuallyCalibrated[index] && peaks != null) {
                             val phaseOffset = AudioWaveformDecoder.estimateBeatOffsetMs(
                                 peaks, durationForAnalysis, detected
                             )
                             if (phaseOffset != null) {
                                 beatgridOffsetMs[index] = phaseOffset.coerceIn(-3000L, 3000L)
-                                saveBeatgridOffset(index)
+                                saveBeatgridOffset(index, false)
                                 refreshBeatgridDisplay(index)
                                 root.findViewWithTag<WaveformView>("waveform_" + index)?.invalidate()
                             }
@@ -1813,14 +1815,19 @@ class MainActivity : AppCompatActivity() {
         "BEATGRID OFFSET: " + (if (beatgridOffsetMs[index] > 0L) "+" else "") + beatgridOffsetMs[index] + " ms"
 
     private fun restoreBeatgridOffset(index: Int, uri: Uri) {
-        beatgridOffsetMs[index] = getSharedPreferences("donut_dj_beatgrid_memory", MODE_PRIVATE)
-            .getLong(cueMemoryKey(uri), 0L).coerceIn(-3000L, 3000L)
+        val prefs = getSharedPreferences("donut_dj_beatgrid_memory", MODE_PRIVATE)
+        val key = cueMemoryKey(uri)
+        beatgridOffsetMs[index] = prefs.getLong(key, 0L).coerceIn(-3000L, 3000L)
+        beatgridManuallyCalibrated[index] = prefs.getBoolean(key + "_manual", false)
     }
 
-    private fun saveBeatgridOffset(index: Int) {
+    private fun saveBeatgridOffset(index: Int, manual: Boolean = true) {
         val uriText = loadedTrackUris[index] ?: return
+        val key = cueMemoryKey(Uri.parse(uriText))
         getSharedPreferences("donut_dj_beatgrid_memory", MODE_PRIVATE).edit()
-            .putLong(cueMemoryKey(Uri.parse(uriText)), beatgridOffsetMs[index]).apply()
+            .putLong(key, beatgridOffsetMs[index])
+            .putBoolean(key + "_manual", if (manual) true else beatgridManuallyCalibrated[index])
+            .apply()
     }
 
     private fun refreshBeatgridDisplay(index: Int) {
@@ -1839,11 +1846,29 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") + " beatgrid " + beatgridOffsetLabel(index), Toast.LENGTH_SHORT).show()
     }
 
-    private fun resetBeatgridOffset(index: Int) {
-        beatgridOffsetMs[index] = 0L
+    private fun setBeatgridAtPlayhead(index: Int) {
+        val p = player(index)
+        if (loadedTrackUris[index] == null || p.mediaItemCount == 0 || p.duration <= 0L ||
+            p.duration == androidx.media3.common.C.TIME_UNSET) {
+            Toast.makeText(this, "Load a track before calibrating its beatgrid", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val beatMs = 60000.0 / bpm[index].coerceIn(60f, 200f).toDouble()
+        val position = p.currentPosition.coerceIn(0L, p.duration).toDouble()
+        // The current playhead becomes a beat line; keep the stored phase within one beat.
+        beatgridOffsetMs[index] = (((position % beatMs) + beatMs) % beatMs).toLong()
+        beatgridManuallyCalibrated[index] = true
         saveBeatgridOffset(index)
         refreshBeatgridDisplay(index)
-        Toast.makeText(this, "Beatgrid offset reset to track start", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") + " beat set at " + clock(p.currentPosition), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun resetBeatgridOffset(index: Int) {
+        beatgridOffsetMs[index] = 0L
+        beatgridManuallyCalibrated[index] = false
+        saveBeatgridOffset(index)
+        refreshBeatgridDisplay(index)
+        Toast.makeText(this, "Beatgrid reset; automatic phase alignment enabled", Toast.LENGTH_SHORT).show()
     }
 
     private fun beatSync(index: Int) {
