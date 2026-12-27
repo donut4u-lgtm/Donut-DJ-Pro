@@ -548,6 +548,15 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(5), 0, 0)
         })
         val performancePrefs = getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE)
+        panel.addView(TextView(this).apply {
+            tag = "pitch_readout_" + index
+            text = String.format(Locale.US, "PITCH: %+0.2f%%", ((performancePrefs.getInt("d" + index + "_pitch", 100).coerceIn(0, 200) - 100) / 100f) * pitchRange[index] * 100f)
+            textSize = 9f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(accent)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(2))
+        })
         val pitchSeek = SeekBar(this).apply {
             tag = "pitch_seek_" + index
             max = 200
@@ -557,6 +566,8 @@ class MainActivity : AppCompatActivity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
                     applyPitch(index, value)
+                    root.findViewWithTag<TextView>("pitch_readout_" + index)?.text =
+                        String.format(Locale.US, "PITCH: %+0.2f%%", ((value - 100) / 100f) * pitchRange[index] * 100f)
                     if (fromUser) performancePrefs.edit().putInt("d" + index + "_pitch", value).apply()
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
@@ -574,6 +585,15 @@ class MainActivity : AppCompatActivity() {
                 if (range != 8) leftMargin = dp(3)
             })
         }
+        pitchRanges.addView(djButton("RESET 0%", Color.WHITE) {
+            pitchSeek.progress = 100
+            pitchRange[index] = 0.08f
+            performancePrefs.edit()
+                .putInt("d" + index + "_pitch_range", 8)
+                .putInt("d" + index + "_pitch", 100).apply()
+            applyPitch(index, 100)
+            root.findViewWithTag<TextView>("pitch_readout_" + index)?.text = "PITCH: +0.00%"
+        }, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
         panel.addView(pitchRanges)
         val nudgeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("NUDGE −" to 0.96f, "NUDGE +" to 1.04f).forEach { (label, factor) ->
