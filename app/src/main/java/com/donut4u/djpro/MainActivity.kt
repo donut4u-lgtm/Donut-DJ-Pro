@@ -702,6 +702,14 @@ class MainActivity : AppCompatActivity() {
             })
         }
         panel.addView(beatLoopRow)
+        val loopAdjustRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        loopAdjustRow.addView(djButton("½  HALF LOOP", accent) {
+            adjustLoopLength(index, 0.5f)
+        }, LinearLayout.LayoutParams(0, dp(32), 1f))
+        loopAdjustRow.addView(djButton("2×  DOUBLE LOOP", accent) {
+            adjustLoopLength(index, 2f)
+        }, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
+        panel.addView(loopAdjustRow)
         panel.addView(djButton("EXIT LOOP", Color.rgb(225, 175, 80)) {
             val wasActive = loopActive[index]
             loopActive[index] = false
@@ -1605,6 +1613,33 @@ class MainActivity : AppCompatActivity() {
         }
         lastTap[index] = now
         tapCounts[index]++
+    }
+
+    private fun adjustLoopLength(index: Int, factor: Float) {
+        val p = player(index)
+        if (p.mediaItemCount == 0 || p.duration <= 0L ||
+            p.duration == androidx.media3.common.C.TIME_UNSET) {
+            Toast.makeText(this, "Load a track before adjusting a loop", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (loopStart[index] < 0L || loopEnd[index] <= loopStart[index]) {
+            Toast.makeText(this, "Set a loop first using LOOP IN and LOOP OUT or a beat loop", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val oldLength = loopEnd[index] - loopStart[index]
+        val newLength = (oldLength * factor).toLong().coerceAtLeast(100L)
+        val newEnd = (loopStart[index] + newLength).coerceAtMost(p.duration)
+        if (newEnd - loopStart[index] < 100L) {
+            Toast.makeText(this, "Loop cannot be shortened or extended further", Toast.LENGTH_SHORT).show()
+            return
+        }
+        loopEnd[index] = newEnd
+        if (loopActive[index]) {
+            p.seekTo(loopStart[index])
+            p.play()
+        }
+        refreshTrackStatus()
+        Toast.makeText(this, if (factor < 1f) "Loop length halved" else "Loop length doubled", Toast.LENGTH_SHORT).show()
     }
 
     private fun setBeatLoop(index: Int, beats: Int) {
