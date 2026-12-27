@@ -63,6 +63,12 @@ class MainActivity : AppCompatActivity() {
     }
     private var mixRecordButton: Button? = null
 
+    // One screen with tabs: each deck keeps its extra controls in separate boxes.
+    private val tabNames = listOf("DECKS", "CUES", "LOOP", "PITCH", "BPM", "EQ", "FX", "SAMPLER")
+    private val deckBoxes = Array(2) { HashMap<String, LinearLayout>() }
+    private fun box(index: Int, tab: String): LinearLayout =
+        deckBoxes[index].getOrPut(tab) { LinearLayout(this).apply { orientation = LinearLayout.VERTICAL } }
+
     private lateinit var deckA: ExoPlayer
     private lateinit var deckB: ExoPlayer
     private val scratchDecks = Array(2) { ScratchAudioDeck() }
@@ -192,104 +198,91 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildScreen() {
         val screenWidthDp = resources.configuration.screenWidthDp.coerceAtLeast(320)
-        val compactLayout = screenWidthDp < 600
-        val mixerWidthDp = (screenWidthDp * 0.19f).toInt().coerceIn(116, 154)
-        val platterHeightDp = (screenWidthDp * 0.205f).toInt().coerceIn(132, 176)
+        val mixerWidthDp = (screenWidthDp * 0.19f).toInt().coerceIn(116, 160)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(8))
+            setPadding(dp(4), dp(2), dp(4), dp(2))
             setBackgroundColor(Color.rgb(5, 7, 18))
+            isFocusableInTouchMode = true
         }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(5), dp(2), dp(5), dp(5))
-        }
-        header.addView(TextView(this).apply {
-            text = "DONUT"
-            textSize = 21f
-            typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        })
-        header.addView(TextView(this).apply {
-            text = " DJ PRO"
-            textSize = 21f
-            typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
-            setTextColor(Color.rgb(0, 245, 210))
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        if (!compactLayout) {
-            header.addView(TextView(this).apply {
-                text = "DUAL DECK PERFORMANCE SYSTEM   •   33⅓ RPM"
-                textSize = 9f
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(Color.rgb(145, 160, 181))
-            })
-        }
-        root.addView(header)
+        val tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val content = FrameLayout(this)
 
-        val overview = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(7), dp(5), dp(7), dp(5))
-            background = panelBackground(Color.rgb(15, 20, 38), dp(9).toFloat())
-        }
-        for (i in 0..1) {
-            val accent = if (i == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
-            val lane = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(5), dp(2), dp(5), dp(2))
-            }
-            lane.addView(TextView(this).apply {
-                text = if (i == 0) "A  •  DECK A TRACK" else "B  •  DECK B TRACK"
-                textSize = 8f
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(accent)
-            })
-            lane.addView(TextView(this).apply {
-                tag = "overview_track_" + i
-                text = "No track loaded"
-                textSize = 10f
-                maxLines = 1
-                setTextColor(Color.WHITE)
-            })
-            lane.addView(SeekBar(this).apply {
-                tag = "overview_seek_" + i
-                max = 1000
-                progressTintList = android.content.res.ColorStateList.valueOf(accent)
-                thumbTintList = android.content.res.ColorStateList.valueOf(accent)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                        val p = player(i)
-                        if (fromUser && p.duration > 0) p.seekTo(p.duration * value / 1000)
-                    }
-                    override fun onStartTrackingTouch(bar: SeekBar?) {}
-                    override fun onStopTrackingTouch(bar: SeekBar?) {}
-                })
-            })
-            overview.addView(lane, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                if (i == 0) rightMargin = dp(5) else leftMargin = dp(5)
-            })
-        }
-        root.addView(overview)
-
-        val console = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-            setPadding(0, dp(6), 0, dp(6))
-        }
-        console.addView(deckPanel(0, true), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
-        console.addView(buildCenterMixer(), LinearLayout.LayoutParams(dp(mixerWidthDp), -2).apply {
-            leftMargin = dp(2); rightMargin = dp(2)
-        })
-        console.addView(deckPanel(1, true), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) })
-        root.addView(console)
-
-        addMusicLibrarySection()
-        addSamplerSection()
-        setContentView(ScrollView(this).apply {
+        val decksPage = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        decksPage.addView(deckPanel(0), LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = dp(3) })
+        decksPage.addView(ScrollView(this).apply {
             isFillViewport = true
-            addView(root)
-        })
+            addView(buildCenterMixer())
+        }, LinearLayout.LayoutParams(dp(mixerWidthDp), -1))
+        decksPage.addView(deckPanel(1), LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = dp(3) })
+
+        val pages = LinkedHashMap<String, View>()
+        pages["DECKS"] = decksPage
+        for (name in tabNames.subList(1, tabNames.size - 1)) {
+            val columns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (i in 0..1) {
+                val column = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(6), dp(4), dp(6), dp(4))
+                    background = panelBackground(if (i == 0) Color.rgb(12, 42, 52) else Color.rgb(48, 18, 48), dp(10).toFloat())
+                }
+                column.addView(TextView(this).apply {
+                    text = if (i == 0) "DECK A" else "DECK B"
+                    textSize = 10f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(if (i == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132))
+                })
+                column.addView(box(i, name))
+                columns.addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (i == 0) rightMargin = dp(3) else leftMargin = dp(3)
+                })
+            }
+            // Scrolls only on very small screens.
+            pages[name] = ScrollView(this).apply { addView(columns) }
+        }
+        val sampler = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        addSamplerSection(sampler)
+        pages["SAMPLER"] = ScrollView(this).apply { addView(sampler) }
+
+        val tabs = LinkedHashMap<String, Button>()
+        fun showTab(selected: String) {
+            currentFocus?.clearFocus()
+            pages.forEach { (name, page) -> page.visibility = if (name == selected) View.VISIBLE else View.GONE }
+            tabs.forEach { (name, button) -> button.alpha = if (name == selected) 1f else 0.5f }
+        }
+        for (name in tabNames) {
+            val button = djButton(name, Color.rgb(0, 245, 210)) { showTab(name) }
+            tabs[name] = button
+            tabBar.addView(button, LinearLayout.LayoutParams(0, dp(34), 1f).apply { rightMargin = dp(2) })
+            content.addView(pages.getValue(name), FrameLayout.LayoutParams(-1, -1))
+        }
+        root.addView(tabBar)
+        root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(3) })
+        showTab("DECKS")
+        setContentView(root)
+        // Keep clear of camera cutouts, and hide the system bars to gain space.
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val safe = insets.getInsets(
+                androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                    androidx.core.view.WindowInsetsCompat.Type.displayCutout() or
+                    androidx.core.view.WindowInsetsCompat.Type.ime())
+            view.setPadding(safe.left + dp(4), safe.top + dp(2), safe.right + dp(4), safe.bottom + dp(2))
+            insets
+        }
+        hideSystemBars()
         applyVolumes()
+    }
+
+    private fun hideSystemBars() {
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
     }
 
     private fun requestMixCaptureConsent() {
@@ -301,24 +294,9 @@ class MainActivity : AppCompatActivity() {
         val mixer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(6), dp(9), dp(6), dp(9))
+            setPadding(dp(4), dp(3), dp(4), dp(3))
             background = panelBackground(Color.rgb(20, 24, 48), dp(13).toFloat())
         }
-        mixer.addView(TextView(this).apply {
-            text = "MIXER"
-            textSize = 13f
-            typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        })
-        mixer.addView(TextView(this).apply {
-            text = "2 CHANNEL"
-            textSize = 8f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(0, 245, 210))
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(6))
-        })
         val channels = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         channels.addView(channelStrip("A", 0), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(2) })
         channels.addView(channelStrip("B", 1), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(2) })
@@ -329,14 +307,14 @@ class MainActivity : AppCompatActivity() {
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, dp(7), 0, 0)
+            setPadding(0, dp(2), 0, 0)
         })
         master = SeekBar(this).apply {
             max = 100
             progress = getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE).getInt("master", 85).coerceIn(0, 100)
             setOnSeekBarChangeListener(volumeListener)
         }
-        mixer.addView(master, LinearLayout.LayoutParams(-1, dp(34)))
+        mixer.addView(master, LinearLayout.LayoutParams(-1, dp(28)))
         mixer.addView(TextView(this).apply {
             text = "CROSSFADER"
             textSize = 8f
@@ -350,14 +328,7 @@ class MainActivity : AppCompatActivity() {
             progress = getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE).getInt("crossfader", 50).coerceIn(0, 100)
             setOnSeekBarChangeListener(volumeListener)
         }
-        mixer.addView(crossfader, LinearLayout.LayoutParams(-1, dp(34)))
-        mixer.addView(TextView(this).apply {
-            text = "A  <------>  B"
-            textSize = 8f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(0, 245, 210))
-            gravity = Gravity.CENTER
-        })
+        mixer.addView(crossfader, LinearLayout.LayoutParams(-1, dp(28)))
         lateinit var curveButton: Button
         curveButton = djButton("CROSSFADER: " + if (equalPowerCrossfade) "EQUAL POWER" else "LINEAR", Color.rgb(190, 205, 225)) {
             equalPowerCrossfade = !equalPowerCrossfade
@@ -365,8 +336,8 @@ class MainActivity : AppCompatActivity() {
             curveButton.text = "CROSSFADER: " + if (equalPowerCrossfade) "EQUAL POWER" else "LINEAR"
             applyVolumes()
         }
-        mixer.addView(curveButton)
-        mixer.addView(djButton("CENTER CROSSFADER", Color.WHITE) {
+        box(0, "EQ").addView(curveButton)
+        box(1, "EQ").addView(djButton("CENTER CROSSFADER", Color.WHITE) {
             crossfader.progress = 50
             applyVolumes()
         })
@@ -405,22 +376,16 @@ class MainActivity : AppCompatActivity() {
             }
         }
         mixer.addView(mixRecordButton)
-        mixer.addView(TextView(this).apply {
-            text = "WAV MIX CAPTURE • ANDROID 10+"
-            textSize = 7f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(143, 158, 177))
-        })
         return mixer
     }
 
-    private fun deckPanel(index: Int, showPlatter: Boolean): LinearLayout {
+    private fun deckPanel(index: Int): LinearLayout {
         val player = player(index)
         val accent = if (index == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(9), dp(11), dp(9), dp(11))
+            setPadding(dp(5), dp(3), dp(5), dp(3))
             background = panelBackground(if (index == 0) Color.rgb(12, 42, 52) else Color.rgb(48, 18, 48), dp(15).toFloat())
         }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -438,15 +403,15 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.rgb(163, 177, 193))
         })
         panel.addView(top)
-        panel.addView(TextView(this).apply {
+        top.addView(TextView(this).apply {
             tag = "bpm_label_" + index
-            text = "33⅓ RPM     •     " + bpm[index].toInt() + " BPM"
+            text = bpm[index].toInt().toString() + " BPM"
             textSize = 9f
             setTextColor(Color.rgb(154, 168, 187))
             gravity = Gravity.CENTER
-            setPadding(0, dp(5), 0, dp(3))
+            setPadding(dp(6), 0, 0, 0)
         })
-        panel.addView(TextView(this).apply {
+        box(index, "BPM").addView(TextView(this).apply {
             tag = "sync_phase_" + index
             text = if (index == masterDeck) "SYNC PHASE  •  MASTER" else "SYNC PHASE  •  WAITING"
             textSize = 8f
@@ -455,19 +420,6 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.rgb(154, 168, 187))
             setPadding(0, 0, 0, dp(4))
         })
-        if (showPlatter) {
-            val platterHeight = (resources.configuration.screenWidthDp * 0.205f)
-                .toInt().coerceIn(132, 176)
-            panel.addView(VinylView(this, accent, player, scratchDecks[index]), LinearLayout.LayoutParams(-1, dp(platterHeight)))
-        } else {
-            panel.addView(TextView(this).apply {
-                text = if (index == 0) "DECK A" else "DECK B"
-                textSize = 28f
-                gravity = Gravity.CENTER
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(accent)
-            }, LinearLayout.LayoutParams(-1, dp(58)))
-        }
         panel.addView(TextView(this).apply {
             tag = "track_" + index
             text = "LOAD A TRACK"
@@ -476,7 +428,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             maxLines = 1
             gravity = Gravity.CENTER
-            setPadding(0, dp(7), 0, dp(2))
+            setPadding(0, 0, 0, 0)
         })
         panel.addView(TextView(this).apply {
             tag = "time_" + index
@@ -485,7 +437,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(160, 173, 190))
         })
-        panel.addView(WaveformView(this, accent, player, { bpm[index] }, { beatgridOffsetMs[index] }).apply { tag = "waveform_" + index }, LinearLayout.LayoutParams(-1, dp(58)))
+        panel.addView(WaveformView(this, accent, player, { bpm[index] }, { beatgridOffsetMs[index] }).apply { tag = "waveform_" + index }, LinearLayout.LayoutParams(-1, dp(32)))
         panel.addView(SeekBar(this).apply {
             tag = "seek_" + index
             max = 1000
@@ -499,11 +451,22 @@ class MainActivity : AppCompatActivity() {
                 override fun onStopTrackingTouch(bar: SeekBar?) {}
             })
         })
-        panel.addView(djButton("＋  LOAD TRACK", accent) {
+        panel.addView(VinylView(this, accent, player, scratchDecks[index]), LinearLayout.LayoutParams(-1, 0, 1f))
+        val loadRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        loadRow.addView(djButton("＋ FILE", accent) {
             if (index == 0) pickA.launch(arrayOf("audio/*")) else pickB.launch(arrayOf("audio/*"))
-        })
+        }, LinearLayout.LayoutParams(0, dp(34), 1f))
+        loadRow.addView(djButton("♫ LIBRARY", accent) { browseMusic(index) },
+            LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(3) })
+        loadRow.addView(djButton("SET CUE", accent) {
+            cuePosition[index] = player.currentPosition.coerceAtLeast(0L)
+            saveCueMemory(index)
+            Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
+                " cue point saved at " + clock(cuePosition[index]), Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(3) })
+        panel.addView(loadRow)
         val transport = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        val cuePreviewButton = djButton("CUE PREVIEW", accent) {}
+        val cuePreviewButton = djButton("CUE", accent) {}
         cuePreviewButton.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
@@ -528,26 +491,12 @@ class MainActivity : AppCompatActivity() {
                 else -> true
             }
         }
-        transport.addView(cuePreviewButton, LinearLayout.LayoutParams(0, dp(42), 1f))
+        transport.addView(cuePreviewButton, LinearLayout.LayoutParams(0, dp(36), 1f))
         transport.addView(djButton("▶", Color.WHITE) {
             if (player.isPlaying) player.pause() else player.play()
-        }.apply { tag = "deck_play_" + index }, LinearLayout.LayoutParams(0, dp(42), 1.25f))
-        transport.addView(djButton("STOP", accent) { player.pause(); player.seekTo(0) }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        }.apply { tag = "deck_play_" + index }, LinearLayout.LayoutParams(0, dp(36), 1.25f))
+        transport.addView(djButton("STOP", accent) { player.pause(); player.seekTo(0) }, LinearLayout.LayoutParams(0, dp(36), 1f))
         panel.addView(transport)
-        panel.addView(djButton("SET CUE POINT", accent) {
-            cuePosition[index] = player.currentPosition.coerceAtLeast(0L)
-            saveCueMemory(index)
-            Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
-                " cue point saved at " + clock(cuePosition[index]), Toast.LENGTH_SHORT).show()
-        })
-        panel.addView(TextView(this).apply {
-            text = "JOG SCRATCH FX"
-            textSize = 8f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(accent)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(5), 0, 0)
-        })
         lateinit var echoButton: Button
         echoButton = djButton("ECHO: " + if (deckEchoEnabled[index]) "ON" else "OFF", accent) {
             deckEchoEnabled[index] = !deckEchoEnabled[index]
@@ -557,7 +506,7 @@ class MainActivity : AppCompatActivity() {
             saveDeckFxMemory(index)
             echoButton.text = "ECHO: " + if (deckEchoEnabled[index]) "ON" else "OFF"
         }
-        panel.addView(echoButton)
+        box(index, "FX").addView(echoButton)
         val echoTimes = intArrayOf(125, 250, 500, 1000)
         lateinit var echoTimeButton: Button
         fun echoTimeLabel(ms: Int): String = ms.toString() + " MS"
@@ -568,7 +517,7 @@ class MainActivity : AppCompatActivity() {
             saveDeckFxMemory(index)
             echoTimeButton.text = "ECHO TIME: " + echoTimeLabel(deckEchoDelayMs[index])
         }
-        panel.addView(echoTimeButton)
+        box(index, "FX").addView(echoTimeButton)
         lateinit var flangerButton: Button
         flangerButton = djButton("FLANGER: " + if (deckFlangerEnabled[index]) "ON" else "OFF", accent) {
             deckFlangerEnabled[index] = !deckFlangerEnabled[index]
@@ -578,7 +527,7 @@ class MainActivity : AppCompatActivity() {
             saveDeckFxMemory(index)
             flangerButton.text = "FLANGER: " + if (deckFlangerEnabled[index]) "ON" else "OFF"
         }
-        panel.addView(flangerButton)
+        box(index, "FX").addView(flangerButton)
         val cuePoints = if (index == 0) cueA else cueB
         for (rowIndex in 0..1) {
             val cueRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -618,15 +567,15 @@ class MainActivity : AppCompatActivity() {
                     if (column > 0) leftMargin = dp(3)
                 })
             }
-            panel.addView(cueRow)
+            box(index, "CUES").addView(cueRow)
         }
-        panel.addView(djButton("CLEAR HOT CUES", Color.rgb(190, 198, 210)) {
+        box(index, "CUES").addView(djButton("CLEAR HOT CUES", Color.rgb(190, 198, 210)) {
             cuePoints.fill(0L)
             saveCueMemory(index)
             refreshHotCueButtons(index)
             Toast.makeText(this@MainActivity, "Deck cues cleared", Toast.LENGTH_SHORT).show()
         })
-        panel.addView(TextView(this).apply {
+        box(index, "CUES").addView(TextView(this).apply {
             text = "PITCH CONTROL"
             textSize = 8f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -635,7 +584,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(5), 0, 0)
         })
         val performancePrefs = getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE)
-        panel.addView(TextView(this).apply {
+        box(index, "PITCH").addView(TextView(this).apply {
             tag = "pitch_readout_" + index
             text = String.format(Locale.US, "PITCH: %+.2f%%", ((performancePrefs.getInt("d" + index + "_pitch", 100).coerceIn(0, 200) - 100) / 100f) * pitchRange[index] * 100f)
             textSize = 9f
@@ -661,7 +610,7 @@ class MainActivity : AppCompatActivity() {
                 override fun onStopTrackingTouch(bar: SeekBar?) {}
             })
         }
-        panel.addView(pitchSeek)
+        box(index, "PITCH").addView(pitchSeek)
         val pitchRanges = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(8, 16, 50).forEach { range ->
             pitchRanges.addView(djButton("±" + range + "%", accent) {
@@ -681,7 +630,7 @@ class MainActivity : AppCompatActivity() {
             applyPitch(index, 100)
             root.findViewWithTag<TextView>("pitch_readout_" + index)?.text = "PITCH: +0.00%"
         }, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
-        panel.addView(pitchRanges)
+        box(index, "PITCH").addView(pitchRanges)
         lateinit var keyLockButton: Button
         keyLockButton = djButton("KEY LOCK: " + if (keyLockEnabled[index]) "ON" else "OFF", Color.rgb(255, 190, 70)) {
             keyLockEnabled[index] = !keyLockEnabled[index]
@@ -692,7 +641,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, if (keyLockEnabled[index]) "Key lock on — pitch preserved" else "Key lock off — vinyl pitch", Toast.LENGTH_SHORT).show()
         }
         keyLockButton.setTextColor(if (keyLockEnabled[index]) Color.rgb(70, 255, 150) else Color.rgb(255, 190, 70))
-        panel.addView(keyLockButton, LinearLayout.LayoutParams(-1, dp(32)))
+        box(index, "PITCH").addView(keyLockButton, LinearLayout.LayoutParams(-1, dp(32)))
         val nudgeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("NUDGE −" to 0.96f, "NUDGE +" to 1.04f).forEach { (label, factor) ->
             val nudge = djButton(label, accent) {}
@@ -713,7 +662,7 @@ class MainActivity : AppCompatActivity() {
                 if (label == "NUDGE +") leftMargin = dp(3)
             })
         }
-        panel.addView(nudgeRow)
+        box(index, "PITCH").addView(nudgeRow)
         val loopRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         loopRow.addView(djButton("LOOP IN", accent) {
             if (player.mediaItemCount == 0 || player.duration <= 0L ||
@@ -743,7 +692,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Set LOOP IN first, then LOOP OUT", Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(0, dp(34), 1f))
-        panel.addView(loopRow)
+        box(index, "LOOP").addView(loopRow)
         val beatLoopRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(1, 2, 4, 8).forEach { beats ->
             beatLoopRow.addView(djButton(beats.toString() + " BEAT", accent) {
@@ -752,7 +701,7 @@ class MainActivity : AppCompatActivity() {
                 if (beats != 1) leftMargin = dp(3)
             })
         }
-        panel.addView(beatLoopRow)
+        box(index, "LOOP").addView(beatLoopRow)
         val loopAdjustRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         loopAdjustRow.addView(djButton("½  HALF LOOP", accent) {
             adjustLoopLength(index, 0.5f)
@@ -760,7 +709,7 @@ class MainActivity : AppCompatActivity() {
         loopAdjustRow.addView(djButton("2×  DOUBLE LOOP", accent) {
             adjustLoopLength(index, 2f)
         }, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
-        panel.addView(loopAdjustRow)
+        box(index, "LOOP").addView(loopAdjustRow)
         val loopShiftRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         loopShiftRow.addView(djButton("◀ SHIFT 1 BEAT", accent) {
             shiftLoop(index, -1)
@@ -768,7 +717,7 @@ class MainActivity : AppCompatActivity() {
         loopShiftRow.addView(djButton("SHIFT 1 BEAT ▶", accent) {
             shiftLoop(index, 1)
         }, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
-        panel.addView(loopShiftRow)
+        box(index, "LOOP").addView(loopShiftRow)
         val loopRollRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (beats in intArrayOf(1, 2, 4)) {
             val rollButton = djButton("ROLL $beats", Color.rgb(190, 105, 255)) { }
@@ -792,8 +741,8 @@ class MainActivity : AppCompatActivity() {
                 if (beats != 1) leftMargin = dp(3)
             })
         }
-        panel.addView(loopRollRow)
-        panel.addView(djButton("EXIT LOOP", Color.rgb(225, 175, 80)) {
+        box(index, "LOOP").addView(loopRollRow)
+        box(index, "LOOP").addView(djButton("EXIT LOOP", Color.rgb(225, 175, 80)) {
             val wasActive = loopActive[index]
             loopActive[index] = false
             loopStart[index] = -1L
@@ -808,8 +757,8 @@ class MainActivity : AppCompatActivity() {
             loopToggleButton.setTextColor(if (loopActive[index]) Color.rgb(255, 190, 70) else Color.rgb(70, 220, 160))
         }
         loopToggleButton.setTextColor(if (loopActive[index]) Color.rgb(255, 190, 70) else Color.rgb(70, 220, 160))
-        panel.addView(loopToggleButton)
-        panel.addView(djButton("RECALL SAVED LOOP", accent) {
+        box(index, "LOOP").addView(loopToggleButton)
+        box(index, "LOOP").addView(djButton("RECALL SAVED LOOP", accent) {
             val savedStart = loopStart[index]
             val savedEnd = loopEnd[index]
             if (player.mediaItemCount == 0 || savedStart < 0L || savedEnd <= savedStart ||
@@ -825,7 +774,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Saved loop recalled", Toast.LENGTH_SHORT).show()
             }
         })
-        panel.addView(TextView(this).apply {
+        box(index, "LOOP").addView(TextView(this).apply {
             tag = "loop_info_" + index
             text = "LOOP: OFF"
             textSize = 9f
@@ -867,19 +816,19 @@ class MainActivity : AppCompatActivity() {
                         .putBoolean("d" + index + "_bpm_manual", bpmManuallySet[index])
                         .apply()
                     root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
-                        "33⅓ RPM     •     " + bpm[index].toInt() + " BPM"
+                        bpm[index].toInt() + " BPM"
                 }
             }
         }, LinearLayout.LayoutParams(0, dp(38), 1f))
         bpmRow.addView(djButton("TAP BPM", accent) { tapTempo(index) })
         bpmRow.addView(djButton("BEAT SYNC", accent) { beatSync(index) })
-        panel.addView(bpmRow)
+        box(index, "BPM").addView(bpmRow)
         val bpmAdjustRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         bpmAdjustRow.addView(djButton("½  HALF BPM", accent) { adjustBpm(index, 0.5f) },
             LinearLayout.LayoutParams(0, dp(30), 1f))
         bpmAdjustRow.addView(djButton("2×  DOUBLE BPM", accent) { adjustBpm(index, 2f) },
             LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(4) })
-        panel.addView(bpmAdjustRow)
+        box(index, "BPM").addView(bpmAdjustRow)
         val bpmFineRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         bpmFineRow.addView(djButton("−1.0 BPM", accent) { adjustBpmFine(index, -1f) },
             LinearLayout.LayoutParams(0, dp(30), 1f))
@@ -889,8 +838,8 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(0, dp(30), 0.8f).apply { leftMargin = dp(3) })
         bpmFineRow.addView(djButton("+1.0 BPM", accent) { adjustBpmFine(index, 1f) },
             LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(3) })
-        panel.addView(bpmFineRow)
-        panel.addView(TextView(this).apply {
+        box(index, "BPM").addView(bpmFineRow)
+        box(index, "BPM").addView(TextView(this).apply {
             tag = "beatgrid_offset_" + index
             text = beatgridOffsetLabel(index)
             textSize = 8f
@@ -908,9 +857,9 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(3) })
         beatgridFineRow.addView(djButton("+100 ms", accent) { adjustBeatgridOffset(index, 100L) },
             LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(3) })
-        panel.addView(beatgridFineRow)
-        panel.addView(djButton("SET BEAT AT PLAYHEAD", accent) { setBeatgridAtPlayhead(index) })
-        panel.addView(djButton("RESET BEATGRID OFFSET", Color.WHITE) { resetBeatgridOffset(index) })
+        box(index, "BPM").addView(beatgridFineRow)
+        box(index, "BPM").addView(djButton("SET BEAT AT PLAYHEAD", accent) { setBeatgridAtPlayhead(index) })
+        box(index, "BPM").addView(djButton("RESET BEATGRID OFFSET", Color.WHITE) { resetBeatgridOffset(index) })
         val beatJumpRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         beatJumpRow.addView(djButton("◀ 4 BEATS", accent) { beatJump(index, -4) },
             LinearLayout.LayoutParams(0, dp(32), 1f))
@@ -920,28 +869,23 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
         beatJumpRow.addView(djButton("4 BEATS ▶", accent) { beatJump(index, 4) },
             LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
-        panel.addView(beatJumpRow)
+        box(index, "BPM").addView(beatJumpRow)
         return panel
     }
 
     private fun channelStrip(label: String, index: Int): LinearLayout {
+        addEqControls(index)
         val accent = if (index == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(12), dp(10), dp(12))
-            background = panelBackground(Color.rgb(19, 24, 34), dp(14).toFloat())
+            setPadding(0, 0, 0, 0)
             addView(TextView(this@MainActivity).apply {
-                text = "CH $label"
-                textSize = 13f
+                text = "$label GAIN"
+                textSize = 9f
                 typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
                 setTextColor(accent)
                 gravity = Gravity.CENTER
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "GAIN"
-                textSize = 8f
-                setTextColor(Color.rgb(145, 159, 179))
             })
             val savedGain = getSharedPreferences("donut_dj_mixer_memory", MODE_PRIVATE)
                 .getInt("gain_" + index, 100).coerceIn(0, 100)
@@ -954,72 +898,73 @@ class MainActivity : AppCompatActivity() {
             }
             if (index == 0) gainA = level else gainB = level
             addView(level)
-            addView(TextView(this@MainActivity).apply {
-                text = "3-BAND EQ"
+        }
+    }
+
+    private fun addEqControls(index: Int) {
+        val accent = if (index == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
+        listOf("LOW", "MID", "HIGH").forEachIndexed { bandIndex, name ->
+            val bandRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            bandRow.addView(TextView(this@MainActivity).apply {
+                text = name
                 textSize = 9f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                setPadding(0, dp(5), 0, dp(3))
-            })
-            listOf("LOW", "MID", "HIGH").forEachIndexed { bandIndex, name ->
-                addView(TextView(this@MainActivity).apply {
-                    text = name
-                    textSize = 8f
-                    typeface = android.graphics.Typeface.DEFAULT_BOLD
-                    setTextColor(Color.rgb(157, 171, 190))
-                })
-                addView(SeekBar(this@MainActivity).apply {
-                    max = 200
-                    progress = 100 + eqGain[index][bandIndex]
-                    progressTintList = android.content.res.ColorStateList.valueOf(accent)
-                    thumbTintList = android.content.res.ColorStateList.valueOf(accent)
-                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                        override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                            if (fromUser) {
-                                eqKilled[index][bandIndex] = false
-                                setEqBand(index, bandIndex, value - 100)
-                            }
-                        }
-                        override fun onStartTrackingTouch(bar: SeekBar?) {}
-                        override fun onStopTrackingTouch(bar: SeekBar?) {}
-                    })
-                })
-                addView(djButton(name + " KILL", accent) {
-                    eqKilled[index][bandIndex] = !eqKilled[index][bandIndex]
-                    setEqBand(index, bandIndex, if (eqKilled[index][bandIndex]) -100 else 0)
-                })
-            }
-            addView(djButton("RESET 3-BAND EQ", Color.WHITE) {
-                for (band in 0..2) {
-                    eqKilled[index][band] = false
-                    setEqBand(index, band, 0)
-                }
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "FILTER SWEEP • EQ"
-                textSize = 8f
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
                 setTextColor(Color.rgb(157, 171, 190))
-            })
-            addView(SeekBar(this@MainActivity).apply {
+            }, LinearLayout.LayoutParams(dp(34), -2))
+            bandRow.addView(SeekBar(this@MainActivity).apply {
                 max = 200
-                progress = 100 + filterSweep[index]
+                progress = 100 + eqGain[index][bandIndex]
                 progressTintList = android.content.res.ColorStateList.valueOf(accent)
                 thumbTintList = android.content.res.ColorStateList.valueOf(accent)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                        if (fromUser) setFilterSweep(index, value - 100)
+                        if (fromUser) {
+                            eqKilled[index][bandIndex] = false
+                            setEqBand(index, bandIndex, value - 100)
+                        }
                     }
                     override fun onStartTrackingTouch(bar: SeekBar?) {}
                     override fun onStopTrackingTouch(bar: SeekBar?) {}
                 })
+            }, LinearLayout.LayoutParams(0, dp(34), 1f))
+            bandRow.addView(djButton(name + " KILL", accent) {
+                eqKilled[index][bandIndex] = !eqKilled[index][bandIndex]
+                setEqBand(index, bandIndex, if (eqKilled[index][bandIndex]) -100 else 0)
             })
-            addView(djButton("RESET FILTER", Color.WHITE) { setFilterSweep(index, 0) })
-            addView(djButton("BASS BOOST", accent) { toggleBass(index) })
-            addView(djButton("REVERB PRESET", accent) { cycleReverb(index) })
-            addView(djButton("STEREO WIDEN", accent) { toggleVirtualizer(index) })
+            box(index, "EQ").addView(bandRow)
         }
+        box(index, "EQ").addView(djButton("RESET 3-BAND EQ", Color.WHITE) {
+            for (band in 0..2) {
+                eqKilled[index][band] = false
+                setEqBand(index, band, 0)
+            }
+        })
+        box(index, "EQ").addView(TextView(this@MainActivity).apply {
+            text = "FILTER SWEEP • EQ"
+            textSize = 8f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(157, 171, 190))
+        })
+        box(index, "EQ").addView(SeekBar(this@MainActivity).apply {
+            max = 200
+            progress = 100 + filterSweep[index]
+            progressTintList = android.content.res.ColorStateList.valueOf(accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    if (fromUser) setFilterSweep(index, value - 100)
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        })
+        box(index, "EQ").addView(djButton("RESET FILTER", Color.WHITE) { setFilterSweep(index, 0) })
+        box(index, "FX").addView(djButton("BASS BOOST", accent) { toggleBass(index) })
+        box(index, "FX").addView(djButton("REVERB PRESET", accent) { cycleReverb(index) })
+        box(index, "FX").addView(djButton("STEREO WIDEN", accent) { toggleVirtualizer(index) })
     }
 
     private fun panelBackground(color: Int, radius: Float) =
@@ -1201,7 +1146,7 @@ class MainActivity : AppCompatActivity() {
         beatgridOffsetMs[index] = 0L
         root.findViewWithTag<SeekBar>("pitch_seek_" + index)?.progress = 100
         root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText("120")
-        root.findViewWithTag<TextView>("bpm_label_" + index)?.text = "33⅓ RPM     •     120 BPM"
+        root.findViewWithTag<TextView>("bpm_label_" + index)?.text = "120 BPM"
         val metadata = MediaMetadataRetriever()
         var title = "Untitled track"
         var artist = "Unknown artist"
@@ -1631,37 +1576,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun addMusicLibrarySection() {
-        root.addView(sectionTitle("MUSIC LIBRARY  •  LOCAL AUDIO"))
-        val browser = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(7), dp(8), dp(7))
-            background = panelBackground(Color.rgb(15, 20, 38), dp(10).toFloat())
-        }
-        browser.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(TextView(this@MainActivity).apply {
-                text = "BROWSE DEVICE MUSIC"
-                textSize = 10f
-                typeface = android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(Color.WHITE)
-            })
-            addView(TextView(this@MainActivity).apply {
-                text = "Load local audio files into either deck"
-                textSize = 8f
-                setTextColor(Color.rgb(145, 160, 181))
-            })
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        browser.addView(djButton("LOAD TO A", Color.rgb(0, 245, 210)) {
-            browseMusic(0)
-        }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
-        browser.addView(djButton("LOAD TO B", Color.rgb(255, 48, 132)) {
-            browseMusic(1)
-        }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
-        root.addView(browser)
-    }
-
     private fun browseMusic(deck: Int) {
         val permission = if (android.os.Build.VERSION.SDK_INT >= 33)
             android.Manifest.permission.READ_MEDIA_AUDIO
@@ -1753,8 +1667,8 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun addSamplerSection() {
-        root.addView(sectionTitle("8-PAD PERFORMANCE SAMPLER"))
+    private fun addSamplerSection(target: LinearLayout) {
+        target.addView(sectionTitle("8-PAD PERFORMANCE SAMPLER"))
         val samplerVolumeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1784,7 +1698,7 @@ class MainActivity : AppCompatActivity() {
                 override fun onStopTrackingTouch(bar: SeekBar?) {}
             })
         }, LinearLayout.LayoutParams(0, dp(34), 1f))
-        root.addView(samplerVolumeRow)
+        target.addView(samplerVolumeRow)
         for (rowIndex in 0..1) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (column in 0..3) {
@@ -1821,7 +1735,7 @@ class MainActivity : AppCompatActivity() {
                     if (column > 0) leftMargin = dp(3)
                 })
             }
-            root.addView(row)
+            target.addView(row)
         }
     }
 
@@ -1932,7 +1846,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("d" + index + "_bpm_manual", false).apply()
         root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(bpm[index].toInt().toString())
         root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
-            "33⅓ RPM     •     " + value.toInt() + " BPM  •  AUTO"
+            value.toInt() + " BPM  •  AUTO"
         Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
             " estimated at " + value.toInt() + " BPM", Toast.LENGTH_SHORT).show()
     }
@@ -1960,7 +1874,7 @@ class MainActivity : AppCompatActivity() {
             .putFloat("d" + index + "_bpm", adjusted).apply()
         root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(String.format(Locale.US, "%.1f", adjusted))
         root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
-            "33⅓ RPM     •     " + String.format(Locale.US, "%.1f", adjusted) + " BPM  •  MANUAL"
+            String.format(Locale.US, "%.1f", adjusted) + " BPM  •  MANUAL"
         Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
             " BPM: " + adjusted.toInt(), Toast.LENGTH_SHORT).show()
     }
@@ -1981,7 +1895,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("d" + index + "_bpm_manual", true).apply()
         root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(String.format(Locale.US, "%.1f", adjusted))
         root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
-            "33⅓ RPM     •     " + String.format(Locale.US, "%.1f", adjusted) + " BPM  •  FINE"
+            String.format(Locale.US, "%.1f", adjusted) + " BPM  •  FINE"
         Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
             " BPM: " + String.format(Locale.US, "%.1f", adjusted), Toast.LENGTH_SHORT).show()
     }
@@ -2003,7 +1917,7 @@ class MainActivity : AppCompatActivity() {
                     .putFloat("d" + index + "_bpm", bpm[index]).apply()
                 root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(String.format(Locale.US, "%.1f", bpm[index]))
                 root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
-                    "33⅓ RPM     •     " + String.format(Locale.US, "%.1f", bpm[index]) + " BPM"
+                    String.format(Locale.US, "%.1f", bpm[index]) + " BPM"
                 Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
                     " tempo: " + bpm[index].toInt() + " BPM", Toast.LENGTH_SHORT).show()
             } else {
@@ -2229,6 +2143,9 @@ class MainActivity : AppCompatActivity() {
         textSize = 9f
         letterSpacing = 0.055f
         isAllCaps = false
+        minWidth = 0
+        minimumWidth = 0
+        maxLines = 1
         minHeight = dp(34)
         minimumHeight = dp(34)
         setPadding(dp(5), dp(3), dp(5), dp(3))
@@ -2406,7 +2323,7 @@ class MainActivity : AppCompatActivity() {
             val size = minOf(width, height).toFloat()
             val cx = width / 2f
             val cy = height / 2f
-            val radius = size * 0.455f
+            val radius = size * 0.43f
             val now = System.currentTimeMillis()
             if (lastFrame == 0L) lastFrame = now
             val elapsed = (now - lastFrame).coerceAtMost(50L)
