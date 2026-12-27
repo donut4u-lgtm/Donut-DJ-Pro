@@ -1232,8 +1232,23 @@ class MainActivity : AppCompatActivity() {
                         else player(index).duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
                     val detected = if (peaks != null && durationForAnalysis > 0L)
                         AudioWaveformDecoder.estimateBpm(peaks, durationForAnalysis) else null
-                    if (detected != null) updateDetectedBpm(index, detected)
-                    else Toast.makeText(this, "Waveform ready; BPM could not be estimated reliably", Toast.LENGTH_LONG).show()
+                    if (detected != null) {
+                        updateDetectedBpm(index, detected)
+                        // Auto-align only tracks without a saved manual beatgrid correction.
+                        if (beatgridOffsetMs[index] == 0L && peaks != null) {
+                            val phaseOffset = AudioWaveformDecoder.estimateBeatOffsetMs(
+                                peaks, durationForAnalysis, detected
+                            )
+                            if (phaseOffset != null) {
+                                beatgridOffsetMs[index] = phaseOffset.coerceIn(-3000L, 3000L)
+                                saveBeatgridOffset(index)
+                                refreshBeatgridDisplay(index)
+                                root.findViewWithTag<WaveformView>("waveform_" + index)?.invalidate()
+                            }
+                        }
+                    } else {
+                        Toast.makeText(this, "Waveform ready; BPM could not be estimated reliably", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
