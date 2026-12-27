@@ -158,6 +158,7 @@ class MainActivity : AppCompatActivity() {
         restorePerformanceMemory()
         deckA = createDeckPlayer(0)
         deckB = createDeckPlayer(1)
+        attachDeckStatusListeners()
         val samplerMemory = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
         for (i in samplePlayers.indices) {
             samplePlayers[i] = ExoPlayer.Builder(this).build().apply { volume = 0.85f }
@@ -404,7 +405,8 @@ class MainActivity : AppCompatActivity() {
             setTextColor(accent)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(TextView(this).apply {
-            text = "●  READY"
+            tag = "deck_status_" + index
+            text = "●  EMPTY"
             textSize = 8f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setTextColor(Color.rgb(163, 177, 193))
@@ -467,7 +469,7 @@ class MainActivity : AppCompatActivity() {
         transport.addView(djButton("CUE", accent) { player.pause(); player.seekTo(cuePosition[index]) }, LinearLayout.LayoutParams(0, dp(42), 1f))
         transport.addView(djButton("▶", Color.WHITE) {
             if (player.isPlaying) player.pause() else player.play()
-        }, LinearLayout.LayoutParams(0, dp(42), 1.25f))
+        }.apply { tag = "deck_play_" + index }, LinearLayout.LayoutParams(0, dp(42), 1.25f))
         transport.addView(djButton("STOP", accent) { player.pause(); player.seekTo(0) }, LinearLayout.LayoutParams(0, dp(42), 1f))
         panel.addView(transport)
         panel.addView(djButton("SET CUE POINT", accent) {
@@ -1020,6 +1022,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     @OptIn(UnstableApi::class)
+    private fun attachDeckStatusListeners() {
+        for (index in 0..1) {
+            player(index).addListener(object : androidx.media3.common.Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    updateDeckStatus(index)
+                }
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    updateDeckStatus(index)
+                }
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    updateDeckStatus(index)
+                }
+            })
+        }
+    }
+
+    private fun updateDeckStatus(index: Int) {
+        if (!::root.isInitialized) return
+        val deckPlayer = player(index)
+        val status = when {
+            deckPlayer.mediaItemCount == 0 -> "●  EMPTY"
+            deckPlayer.playbackState == androidx.media3.common.Player.STATE_BUFFERING -> "●  LOADING"
+            deckPlayer.isPlaying -> "●  PLAYING"
+            deckPlayer.playbackState == androidx.media3.common.Player.STATE_ENDED -> "●  ENDED"
+            else -> "●  PAUSED"
+        }
+        root.findViewWithTag<TextView>("deck_status_" + index)?.apply {
+            text = status
+            setTextColor(when {
+                status.contains("PLAYING") -> if (index == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
+                status.contains("LOADING") -> Color.rgb(255, 190, 70)
+                else -> Color.rgb(163, 177, 193)
+            })
+        }
+        root.findViewWithTag<Button>("deck_play_" + index)?.text =
+            if (deckPlayer.isPlaying) "Ⅱ" else "▶"
+    }
+
     private fun createDeckPlayer(index: Int): ExoPlayer {
         val processor = deckFxProcessors[index]
         val renderersFactory = object : DefaultRenderersFactory(this) {
