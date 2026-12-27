@@ -482,7 +482,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(160, 173, 190))
         })
-        panel.addView(WaveformView(this, accent, player).apply { tag = "waveform_" + index }, LinearLayout.LayoutParams(-1, dp(58)))
+        panel.addView(WaveformView(this, accent, player) { bpm[index] }.apply { tag = "waveform_" + index }, LinearLayout.LayoutParams(-1, dp(58)))
         panel.addView(SeekBar(this).apply {
             tag = "seek_" + index
             max = 1000
@@ -2041,7 +2041,12 @@ class MainActivity : AppCompatActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
 
-    private class WaveformView(context: android.content.Context, private val accent: Int, private val player: ExoPlayer) : View(context) {
+    private class WaveformView(
+        context: android.content.Context,
+        private val accent: Int,
+        private val player: ExoPlayer,
+        private val bpmProvider: () -> Float
+    ) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var peaks: FloatArray? = null
         private var message = "LOAD A TRACK TO ANALYZE ITS WAVEFORM"
@@ -2069,6 +2074,30 @@ class MainActivity : AppCompatActivity() {
             }
             val center = height / 2f
             val step = width.toFloat() / data.size
+            val duration = player.duration
+            val tempo = bpmProvider().coerceIn(60f, 200f)
+            if (duration > 0L && duration != androidx.media3.common.C.TIME_UNSET) {
+                val beatMs = 60000f / tempo
+                val beatSpacing = width.toFloat() * beatMs / duration.toFloat()
+                val beatsPerMarker = when {
+                    beatSpacing >= dp(8f) -> 1
+                    beatSpacing * 4f >= dp(8f) -> 4
+                    beatSpacing * 16f >= dp(8f) -> 16
+                    else -> 0
+                }
+                if (beatsPerMarker > 0) {
+                    val markerSpacing = beatSpacing * beatsPerMarker
+                    val markerCount = (width / markerSpacing).toInt().coerceAtMost(200)
+                    for (marker in 1..markerCount) {
+                        val x = marker * markerSpacing
+                        val isBar = beatsPerMarker == 1 && marker % 4 == 0
+                        paint.color = if (isBar) Color.argb(105, 255, 255, 255)
+                            else Color.argb(42, 150, 190, 230)
+                        paint.strokeWidth = if (isBar) dp(1f) else dp(0.6f)
+                        canvas.drawLine(x, dp(3f), x, height - dp(3f), paint)
+                    }
+                }
+            }
             paint.strokeWidth = maxOf(dp(1f), step * 0.66f)
             paint.strokeCap = Paint.Cap.ROUND
             for (i in data.indices) {
