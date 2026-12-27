@@ -2109,7 +2109,6 @@ class MainActivity : AppCompatActivity() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var rotation = 0f
         private var lastFrame = 0L
-        private var downAngle = 0f
         private var lastAngle = 0f
         private var accumulatedAngle = 0f
         private var lastTouchMs = 0L
@@ -2117,6 +2116,7 @@ class MainActivity : AppCompatActivity() {
         private var startPosition = 0L
         private var wasPlaying = false
         private var scratching = false
+        private var activePointerId = android.view.MotionEvent.INVALID_POINTER_ID
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -2198,8 +2198,9 @@ class MainActivity : AppCompatActivity() {
         override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
-                    downAngle = touchAngle(event.x, event.y)
-                    lastAngle = downAngle
+                    if (activePointerId != android.view.MotionEvent.INVALID_POINTER_ID) return true
+                    activePointerId = event.getPointerId(0)
+                    lastAngle = touchAngle(event.x, event.y)
                     accumulatedAngle = 0f
                     startPosition = player.currentPosition
                     wasPlaying = player.isPlaying
@@ -2208,10 +2209,21 @@ class MainActivity : AppCompatActivity() {
                     lastTouchMs = android.os.SystemClock.elapsedRealtime()
                     scratching = true
                     parent?.requestDisallowInterceptTouchEvent(true)
+                    invalidate()
+                    return true
+                }
+                android.view.MotionEvent.ACTION_POINTER_DOWN -> {
+                    // Keep the original platter finger as the sole scratch controller.
                     return true
                 }
                 android.view.MotionEvent.ACTION_MOVE -> {
-                    val angle = touchAngle(event.x, event.y)
+                    if (activePointerId == android.view.MotionEvent.INVALID_POINTER_ID) return true
+                    val pointerIndex = event.findPointerIndex(activePointerId)
+                    if (pointerIndex < 0) {
+                        finishScratchGesture()
+                        return true
+                    }
+                    val angle = touchAngle(event.getX(pointerIndex), event.getY(pointerIndex))
                     var delta = angle - lastAngle
                     if (delta > 180f) delta -= 360f
                     if (delta < -180f) delta += 360f
@@ -2234,21 +2246,31 @@ class MainActivity : AppCompatActivity() {
                     invalidate()
                     return true
                 }
+                android.view.MotionEvent.ACTION_POINTER_UP -> {
+                    if (event.getPointerId(event.actionIndex) == activePointerId) finishScratchGesture()
+                    return true
+                }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    if (scratchActive) {
-                        val scratchPosition = scratchDeck.stopScratch()
-                        player.seekTo(scratchPosition)
-                        scratchActive = false
-                    }
-                    scratching = false
-                    if (wasPlaying) player.play()
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    invalidate()
+                    finishScratchGesture()
                     performClick()
                     return true
                 }
             }
             return true
+        }
+
+        private fun finishScratchGesture() {
+            if (activePointerId == android.view.MotionEvent.INVALID_POINTER_ID) return
+            if (scratchActive) {
+                val scratchPosition = scratchDeck.stopScratch()
+                player.seekTo(scratchPosition)
+                scratchActive = false
+            }
+            scratching = false
+            if (wasPlaying && player.mediaItemCount > 0) player.play()
+            activePointerId = android.view.MotionEvent.INVALID_POINTER_ID
+            parent?.requestDisallowInterceptTouchEvent(false)
+            invalidate()
         }
 
         override fun performClick(): Boolean {
