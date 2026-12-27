@@ -709,6 +709,14 @@ class MainActivity : AppCompatActivity() {
             loopEnd[index] = -1L
             if (wasActive) Toast.makeText(this, "Loop exited", Toast.LENGTH_SHORT).show()
         })
+        panel.addView(TextView(this).apply {
+            tag = "loop_info_" + index
+            text = "LOOP: OFF"
+            textSize = 9f
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+            setTextColor(Color.rgb(150, 165, 185))
+            setPadding(dp(5), dp(4), dp(5), dp(4))
+        })
         val bpmRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         bpmRow.addView(TextView(this).apply {
             text = "BPM"
@@ -865,6 +873,18 @@ class MainActivity : AppCompatActivity() {
                 val position = (p.currentPosition * 1000 / p.duration).toInt().coerceIn(0, 1000)
                 seek.progress = position
                 if (overviewSeek != null && !overviewSeek.isPressed) overviewSeek.progress = position
+            }
+            root.findViewWithTag<TextView>("loop_info_" + i)?.apply {
+                text = if (loopActive[i] && loopEnd[i] > loopStart[i]) {
+                    "● LOOP ACTIVE   " + clock(loopStart[i]) + "  →  " + clock(loopEnd[i])
+                } else if (loopStart[i] >= 0L && loopEnd[i] < 0L) {
+                    "◉ LOOP IN SET   " + clock(loopStart[i]) + "   •   SET LOOP OUT"
+                } else {
+                    "LOOP: OFF"
+                }
+                setTextColor(if (loopActive[i]) {
+                    if (i == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
+                } else Color.rgb(150, 165, 185))
             }
         }
     }
