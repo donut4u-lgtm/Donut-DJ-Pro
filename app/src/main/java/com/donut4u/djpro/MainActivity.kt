@@ -91,6 +91,8 @@ class MainActivity : AppCompatActivity() {
     private val loopRollResumeAt = LongArray(2)
     private val loopRollWasPlaying = BooleanArray(2)
     private val bpm = floatArrayOf(120f, 120f)
+    // User-entered/tapped BPM takes priority over asynchronous waveform analysis.
+    private val bpmManuallySet = BooleanArray(2)
     // Positive offset moves the estimated beatgrid later in the track.
     private val beatgridOffsetMs = LongArray(2)
     private val beatgridManuallyCalibrated = BooleanArray(2)
@@ -860,7 +862,11 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(4), 0, dp(4), 0)
             setOnFocusChangeListener { _, focused ->
                 if (!focused) {
-                    bpm[index] = text.toString().toFloatOrNull()?.coerceIn(60f, 200f) ?: 120f
+                    val enteredBpm = text.toString().toFloatOrNull()
+                    if (enteredBpm != null) {
+                        bpm[index] = enteredBpm.coerceIn(60f, 200f)
+                        bpmManuallySet[index] = true
+                    }
                     getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
                         .putFloat("d" + index + "_bpm", bpm[index]).apply()
                     root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
@@ -1185,6 +1191,7 @@ class MainActivity : AppCompatActivity() {
         loopActive[index] = false
         p.playbackParameters = PlaybackParameters(1f)
         bpm[index] = 120f
+        bpmManuallySet[index] = false
         beatgridOffsetMs[index] = 0L
         root.findViewWithTag<SeekBar>("pitch_seek_" + index)?.progress = 100
         root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText("120")
@@ -1911,6 +1918,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateDetectedBpm(index: Int, value: Float) {
+        if (bpmManuallySet[index]) return
         bpm[index] = value.coerceIn(60f, 200f)
         getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
             .putFloat("d" + index + "_bpm", bpm[index]).apply()
@@ -1934,6 +1942,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         bpm[index] = adjusted
+        bpmManuallySet[index] = true
         lastTap[index] = 0L
         tapCounts[index] = 0
         tapIntervals[index].fill(0L)
@@ -1953,6 +1962,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         bpm[index] = adjusted
+        bpmManuallySet[index] = true
         lastTap[index] = 0L
         tapCounts[index] = 0
         tapIntervals[index].fill(0L)
@@ -1975,6 +1985,7 @@ class MainActivity : AppCompatActivity() {
                 val valid = tapIntervals[index].filter { it > 0L }
                 val average = valid.average()
                 bpm[index] = (60000.0 / average).toFloat().coerceIn(60f, 200f)
+                bpmManuallySet[index] = true
                 getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
                     .putFloat("d" + index + "_bpm", bpm[index]).apply()
                 root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(String.format(Locale.US, "%.1f", bpm[index]))
