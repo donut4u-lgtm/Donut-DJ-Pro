@@ -2021,6 +2021,14 @@ class MainActivity : AppCompatActivity() {
         refreshTrackStatus()
     }
 
+    private fun beatGridPosition(index: Int, positionMs: Long, durationMs: Long, nearest: Boolean): Long {
+        val beatMs = 60000.0 / bpm[index].coerceIn(60f, 200f).toDouble()
+        val offset = beatgridOffsetMs[index].toDouble()
+        val beatNumber = (positionMs.toDouble() - offset) / beatMs
+        val gridBeat = if (nearest) kotlin.math.round(beatNumber) else kotlin.math.floor(beatNumber)
+        return (offset + gridBeat * beatMs).toLong().coerceIn(0L, durationMs)
+    }
+
     private fun beatJump(index: Int, beats: Int) {
         val p = player(index)
         if (p.mediaItemCount == 0 || p.duration <= 0L ||
@@ -2029,7 +2037,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val beatMs = (60000.0 / bpm[index].coerceIn(60f, 200f)).toLong().coerceAtLeast(1L)
-        val target = (p.currentPosition + beatMs * beats.toLong()).coerceIn(0L, p.duration)
+        val rawTarget = (p.currentPosition + beatMs * beats.toLong()).coerceIn(0L, p.duration)
+        val target = beatGridPosition(index, rawTarget, p.duration, true)
         if (target == p.currentPosition) {
             Toast.makeText(this, "Track boundary reached", Toast.LENGTH_SHORT).show()
             return
@@ -2048,16 +2057,18 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Load a track before setting a beat loop", Toast.LENGTH_SHORT).show()
             return
         }
-        val beatMs = (60000.0 / bpm[index].coerceIn(60f, 200f)).toLong()
-        val start = (p.currentPosition / beatMs) * beatMs
+        val beatMs = (60000.0 / bpm[index].coerceIn(60f, 200f)).toLong().coerceAtLeast(1L)
+        val start = beatGridPosition(index, p.currentPosition, p.duration, false)
         val end = (start + beatMs * beats).coerceAtMost(p.duration)
         if (end <= start) return
         loopStart[index] = start
         loopEnd[index] = end
         loopActive[index] = true
+        p.seekTo(start)
+        if (p.playWhenReady || p.isPlaying) p.play()
         saveLoopMemory(index)
         startLoopMonitor()
-        Toast.makeText(this, beats.toString() + "-beat loop active", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, beats.toString() + "-beat grid-quantized loop active", Toast.LENGTH_SHORT).show()
     }
 
     private fun player(index: Int) = if (index == 0) deckA else deckB
