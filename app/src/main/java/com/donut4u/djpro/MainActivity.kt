@@ -830,6 +830,12 @@ class MainActivity : AppCompatActivity() {
         bpmRow.addView(djButton("TAP BPM", accent) { tapTempo(index) })
         bpmRow.addView(djButton("BEAT SYNC", accent) { beatSync(index) })
         panel.addView(bpmRow)
+        val bpmAdjustRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bpmAdjustRow.addView(djButton("½  HALF BPM", accent) { adjustBpm(index, 0.5f) },
+            LinearLayout.LayoutParams(0, dp(30), 1f))
+        bpmAdjustRow.addView(djButton("2×  DOUBLE BPM", accent) { adjustBpm(index, 2f) },
+            LinearLayout.LayoutParams(0, dp(30), 1f).apply { leftMargin = dp(4) })
+        panel.addView(bpmAdjustRow)
         val beatJumpRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         beatJumpRow.addView(djButton("◀ 4 BEATS", accent) { beatJump(index, -4) },
             LinearLayout.LayoutParams(0, dp(32), 1f))
@@ -1711,6 +1717,25 @@ class MainActivity : AppCompatActivity() {
         val normalized = (value - 100) / 100f
         val speed = (1f + normalized * pitchRange[index]).coerceIn(0.5f, 1.5f)
         player(index).playbackParameters = PlaybackParameters(speed, if (keyLockEnabled[index]) 1f else speed)
+    }
+
+    private fun adjustBpm(index: Int, factor: Float) {
+        val adjusted = (bpm[index] * factor).coerceIn(60f, 200f)
+        if (adjusted == bpm[index]) {
+            Toast.makeText(this, "BPM limit reached (60–200)", Toast.LENGTH_SHORT).show()
+            return
+        }
+        bpm[index] = adjusted
+        lastTap[index] = 0L
+        tapCounts[index] = 0
+        tapIntervals[index].fill(0L)
+        getSharedPreferences("donut_dj_performance_memory", MODE_PRIVATE).edit()
+            .putFloat("d" + index + "_bpm", adjusted).apply()
+        root.findViewWithTag<EditText>("bpm_edit_" + index)?.setText(adjusted.toInt().toString())
+        root.findViewWithTag<TextView>("bpm_label_" + index)?.text =
+            "33⅓ RPM     •     " + adjusted.toInt() + " BPM  •  MANUAL"
+        Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") +
+            " BPM: " + adjusted.toInt(), Toast.LENGTH_SHORT).show()
     }
 
     private fun tapTempo(index: Int) {
