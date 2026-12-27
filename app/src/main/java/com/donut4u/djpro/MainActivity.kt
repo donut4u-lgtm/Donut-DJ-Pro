@@ -552,6 +552,10 @@ class MainActivity : AppCompatActivity() {
                     if (cuePoints[cue] > 0L) "● CUE " + (cue + 1) else "HOT CUE " + (cue + 1),
                     if (cuePoints[cue] > 0L) Color.rgb(255, 190, 70) else accent
                 ) {
+                    if (player.mediaItemCount == 0) {
+                        Toast.makeText(this@MainActivity, "Load a track before using hot cues", Toast.LENGTH_SHORT).show()
+                        return@djButton
+                    }
                     if (cuePoints[cue] == 0L) {
                         cuePoints[cue] = player.currentPosition.coerceAtLeast(1L)
                         saveCueMemory(index)
