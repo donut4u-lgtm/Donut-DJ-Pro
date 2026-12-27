@@ -198,7 +198,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildScreen() {
         val screenWidthDp = resources.configuration.screenWidthDp.coerceAtLeast(320)
-        val mixerWidthDp = (screenWidthDp * 0.19f).toInt().coerceIn(116, 160)
+        val mixerWidthDp = (screenWidthDp * 0.30f).toInt().coerceIn(150, 300)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(2))
@@ -296,6 +296,12 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(4), dp(3), dp(4), dp(3))
             background = panelBackground(Color.rgb(20, 24, 48), dp(13).toFloat())
+        }
+        // Both waveforms sit together between the decks: A on top, B below.
+        for (i in 0..1) {
+            val accent = if (i == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
+            mixer.addView(WaveformView(this, accent, player(i), { bpm[i] }, { beatgridOffsetMs[i] }).apply { tag = "waveform_" + i },
+                LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(3) })
         }
         val channels = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         channels.addView(channelStrip("A", 0), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(2) })
@@ -437,7 +443,6 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(160, 173, 190))
         })
-        panel.addView(WaveformView(this, accent, player, { bpm[index] }, { beatgridOffsetMs[index] }).apply { tag = "waveform_" + index }, LinearLayout.LayoutParams(-1, dp(32)))
         panel.addView(SeekBar(this).apply {
             tag = "seek_" + index
             max = 1000
