@@ -126,8 +126,9 @@ class MainActivity : AppCompatActivity() {
             try { contentResolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
             getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
                 .edit().putString("pad_" + sampleTarget, it.toString()).apply()
-            samplePlayers[sampleTarget]?.setMediaItem(MediaItem.fromUri(it))
-            samplePlayers[sampleTarget]?.prepare()
+            val sample = ensureSamplePlayer(sampleTarget)
+            sample.setMediaItem(MediaItem.fromUri(it))
+            sample.prepare()
         }
     }
     private val handler = Handler(Looper.getMainLooper())
@@ -170,21 +171,9 @@ class MainActivity : AppCompatActivity() {
         deckA = createDeckPlayer(0)
         deckB = createDeckPlayer(1)
         attachDeckStatusListeners()
-        val samplerMemory = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
-        for (i in samplePlayers.indices) {
-            samplePlayers[i] = ExoPlayer.Builder(this).build().apply { volume = 0.85f }
-            val savedUri = samplerMemory.getString("pad_" + i, null)
-            if (savedUri != null) {
-                try {
-                    val uri = Uri.parse(savedUri)
-                    contentResolver.openFileDescriptor(uri, "r")?.close()
-                    samplePlayers[i]?.setMediaItem(MediaItem.fromUri(uri))
-                    samplePlayers[i]?.prepare()
-                } catch (_: Exception) {
-                    samplerMemory.edit().remove("pad_" + i).apply()
-                }
-            }
-        }
+        // Sampler players are created only when a pad is first used. Creating and
+        // preparing eight extra ExoPlayers during startup can exhaust decoder/audio
+        // resources on mid-range phones before the DJ console is displayed.
         buildScreen()
         handler.post(progressTick)
     }
@@ -1816,7 +1805,7 @@ class MainActivity : AppCompatActivity() {
                     samplePicker.launch(arrayOf("audio/*"))
                 })
                 pad.addView(djButton("▶ PAD " + (padIndex + 1), accent) {
-                    val sample = samplePlayers[padIndex]
+                    val sample = try { ensureSamplePlayer(padIndex) } catch (_: Exception) { null }
                     if (sample != null && sample.mediaItemCount > 0) {
                         sample.seekTo(0)
                         sample.play()
@@ -2199,6 +2188,30 @@ class MainActivity : AppCompatActivity() {
         saveLoopMemory(index)
         startLoopMonitor()
         Toast.makeText(this, beats.toString() + "-beat grid-quantized loop active", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun ensureSamplePlayer(index: Int): ExoPlayer {
+        require(index in samplePlayers.indices) { "Invalid sampler pad" }
+        val sample = samplePlayers[index] ?: ExoPlayer.Builder(this).build().apply {
+            volume = 0.85f
+        }.also { samplePlayers[index] = it }
+        if (sample.mediaItemCount == 0) {
+            val savedUri = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
+                .getString("pad_" + index, null)
+            if (savedUri != null) {
+                try {
+                    val uri = Uri.parse(savedUri)
+                    contentResolver.openFileDescriptor(uri, "r")?.use { }
+                        ?: throw IllegalStateException("Saved sampler file is unavailable")
+                    sample.setMediaItem(MediaItem.fromUri(uri))
+                    sample.prepare()
+                } catch (_: Exception) {
+                    getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
+                        .edit().remove("pad_" + index).apply()
+                }
+            }
+        }
+        return sample
     }
 
     private fun player(index: Int) = if (index == 0) deckA else deckB
