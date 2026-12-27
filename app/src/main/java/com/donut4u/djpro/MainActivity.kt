@@ -86,6 +86,10 @@ class MainActivity : AppCompatActivity() {
     private val loopStart = longArrayOf(-1L, -1L)
     private val loopEnd = longArrayOf(-1L, -1L)
     private val loopActive = booleanArrayOf(false, false)
+    private val loopRollActive = booleanArrayOf(false, false)
+    private val loopRollStartedAt = LongArray(2)
+    private val loopRollResumeAt = LongArray(2)
+    private val loopRollWasPlaying = BooleanArray(2)
     private val bpm = floatArrayOf(120f, 120f)
     private val pitchRange = floatArrayOf(0.08f, 0.08f)
     private val lastTap = LongArray(2)
@@ -718,6 +722,30 @@ class MainActivity : AppCompatActivity() {
             shiftLoop(index, 1)
         }, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
         panel.addView(loopShiftRow)
+        val loopRollRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (beats in intArrayOf(1, 2, 4)) {
+            val rollButton = djButton("ROLL $beats", Color.rgb(190, 105, 255)) { }
+            rollButton.setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        startLoopRoll(index, beats)
+                        view.isPressed = true
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        endLoopRoll(index)
+                        view.isPressed = false
+                        view.performClick()
+                        true
+                    }
+                    else -> true
+                }
+            }
+            loopRollRow.addView(rollButton, LinearLayout.LayoutParams(0, dp(32), 1f).apply {
+                if (beats != 1) leftMargin = dp(3)
+            })
+        }
+        panel.addView(loopRollRow)
         panel.addView(djButton("EXIT LOOP", Color.rgb(225, 175, 80)) {
             val wasActive = loopActive[index]
             loopActive[index] = false
@@ -1648,6 +1676,43 @@ class MainActivity : AppCompatActivity() {
         }
         refreshTrackStatus()
         Toast.makeText(this, if (factor < 1f) "Loop length halved" else "Loop length doubled", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun startLoopRoll(index: Int, beats: Int) {
+        val p = player(index)
+        if (p.mediaItemCount == 0 || !p.isPlaying || p.duration <= 0L ||
+            p.duration == androidx.media3.common.C.TIME_UNSET || loopRollActive[index]) return
+        val beatMs = (60000.0 / bpm[index].coerceIn(60f, 200f)).toLong().coerceAtLeast(1L)
+        val start = p.currentPosition
+        val end = (start + beatMs * beats).coerceAtMost(p.duration)
+        if (end - start < 80L) return
+        loopRollResumeAt[index] = start
+        loopRollWasPlaying[index] = p.isPlaying
+        loopRollStartedAt[index] = android.os.SystemClock.elapsedRealtime()
+        loopStart[index] = start
+        loopEnd[index] = end
+        loopActive[index] = true
+        loopRollActive[index] = true
+        startLoopMonitor()
+        refreshTrackStatus()
+    }
+
+    private fun endLoopRoll(index: Int) {
+        if (!loopRollActive[index]) return
+        val p = player(index)
+        val elapsed = (android.os.SystemClock.elapsedRealtime() - loopRollStartedAt[index]).coerceAtLeast(0L)
+        val duration = if (p.duration > 0L && p.duration != androidx.media3.common.C.TIME_UNSET) p.duration else Long.MAX_VALUE
+        val resume = (loopRollResumeAt[index] + elapsed).coerceAtMost(duration)
+        val shouldResume = loopRollWasPlaying[index]
+        loopRollActive[index] = false
+        loopActive[index] = false
+        loopStart[index] = -1L
+        loopEnd[index] = -1L
+        if (p.mediaItemCount > 0) {
+            p.seekTo(resume)
+            if (shouldResume) p.play()
+        }
+        refreshTrackStatus()
     }
 
     private fun shiftLoop(index: Int, direction: Int) {
