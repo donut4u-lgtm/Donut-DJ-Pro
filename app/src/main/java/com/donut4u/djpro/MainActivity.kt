@@ -667,15 +667,29 @@ class MainActivity : AppCompatActivity() {
         panel.addView(nudgeRow)
         val loopRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         loopRow.addView(djButton("LOOP IN", accent) {
-            loopStart[index] = player.currentPosition; loopEnd[index] = -1L; loopActive[index] = false
+            if (player.mediaItemCount == 0 || player.duration <= 0L ||
+                player.duration == androidx.media3.common.C.TIME_UNSET) {
+                Toast.makeText(this, "Load a track before setting a loop", Toast.LENGTH_SHORT).show()
+            } else {
+                loopActive[index] = false
+                loopStart[index] = player.currentPosition.coerceIn(0L, player.duration - 1L)
+                loopEnd[index] = -1L
+                Toast.makeText(this, "Loop IN set", Toast.LENGTH_SHORT).show()
+            }
         }, LinearLayout.LayoutParams(0, dp(34), 1f))
         loopRow.addView(djButton("LOOP OUT", accent) {
-            if (!loopActive[index] && loopStart[index] >= 0L && player.currentPosition > loopStart[index]) {
-                loopEnd[index] = player.currentPosition; loopActive[index] = true
+            if (player.mediaItemCount == 0 || player.duration <= 0L ||
+                player.duration == androidx.media3.common.C.TIME_UNSET) {
+                Toast.makeText(this, "Load a track before setting a loop", Toast.LENGTH_SHORT).show()
+            } else if (loopStart[index] >= 0L && player.currentPosition > loopStart[index]) {
+                loopEnd[index] = player.currentPosition.coerceAtMost(player.duration)
+                loopActive[index] = true
                 startLoopMonitor()
-                player.seekTo(loopStart[index]); player.play()
+                player.seekTo(loopStart[index])
+                player.play()
+                Toast.makeText(this, "Manual loop active", Toast.LENGTH_SHORT).show()
             } else {
-                loopActive[index] = false; loopStart[index] = -1L; loopEnd[index] = -1L
+                Toast.makeText(this, "Set LOOP IN first, then LOOP OUT", Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(0, dp(34), 1f))
         panel.addView(loopRow)
@@ -689,9 +703,11 @@ class MainActivity : AppCompatActivity() {
         }
         panel.addView(beatLoopRow)
         panel.addView(djButton("EXIT LOOP", Color.rgb(225, 175, 80)) {
+            val wasActive = loopActive[index]
             loopActive[index] = false
             loopStart[index] = -1L
             loopEnd[index] = -1L
+            if (wasActive) Toast.makeText(this, "Loop exited", Toast.LENGTH_SHORT).show()
         })
         val bpmRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         bpmRow.addView(TextView(this).apply {
