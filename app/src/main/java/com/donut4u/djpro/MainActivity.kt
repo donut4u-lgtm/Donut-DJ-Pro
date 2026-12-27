@@ -2227,29 +2227,45 @@ class MainActivity : AppCompatActivity() {
             val tempo = bpmProvider().coerceIn(60f, 200f)
             val gridOffsetMs = beatgridOffsetProvider()
             if (duration > 0L && duration != androidx.media3.common.C.TIME_UNSET) {
-                val beatMs = 60000f / tempo
-                val beatSpacing = width.toFloat() * beatMs / duration.toFloat()
-                val beatsPerMarker = when {
-                    beatSpacing >= dp(8f) -> 1
-                    beatSpacing * 4f >= dp(8f) -> 4
-                    beatSpacing * 16f >= dp(8f) -> 16
-                    else -> 0
+                val beatMs = 60000.0 / tempo.toDouble()
+                val beatSpacing = width.toDouble() * beatMs / duration.toDouble()
+                // Keep every beat when readable; otherwise thin to every 4th or 16th beat.
+                val stride = when {
+                    beatSpacing >= dp(3.2f) -> 1
+                    beatSpacing * 4.0 >= dp(3.2f) -> 4
+                    else -> 16
                 }
-                if (beatsPerMarker > 0) {
-                    val markerSpacing = beatSpacing * beatsPerMarker
-                    val markerCount = (duration / (beatMs.toLong() * beatsPerMarker).coerceAtLeast(1L)).toInt().coerceAtMost(200)
-                    val firstMarker = kotlin.math.ceil((-gridOffsetMs.toDouble()) / (beatMs * beatsPerMarker)).toInt()
-                    for (marker in firstMarker..(firstMarker + markerCount)) {
-                        val markerTime = gridOffsetMs + (marker * beatMs * beatsPerMarker).toLong()
-                        if (markerTime < 0L || markerTime > duration) continue
-                        val x = width.toFloat() * markerTime / duration.toFloat()
-                        val isBar = beatsPerMarker == 1 && marker % 4 == 0
-                        paint.color = if (isBar) Color.argb(105, 255, 255, 255)
-                            else Color.argb(42, 150, 190, 230)
-                        paint.strokeWidth = if (isBar) dp(1f) else dp(0.6f)
-                        canvas.drawLine(x, dp(3f), x, height - dp(3f), paint)
+                val firstBeat = kotlin.math.ceil(-gridOffsetMs.toDouble() / beatMs).toLong()
+                val lastBeat = kotlin.math.floor((duration.toDouble() - gridOffsetMs) / beatMs).toLong()
+                if (lastBeat >= firstBeat) {
+                    val markerCount = ((lastBeat - firstBeat) / stride + 1L).coerceAtMost(1200L)
+                    val actualStride = if (markerCount >= 1200L) stride * 2 else stride
+                    var beat = firstBeat
+                    var drawn = 0
+                    while (beat <= lastBeat && drawn < 1200) {
+                        val markerTime = gridOffsetMs + (beat * beatMs).toLong()
+                        val x = (width.toDouble() * markerTime / duration.toDouble()).toFloat()
+                        val isBar = beat % 4L == 0L
+                        paint.color = if (isBar) Color.argb(155, 255, 255, 255)
+                            else Color.argb(65, 105, 190, 255)
+                        paint.strokeWidth = if (isBar) dp(1.35f) else dp(0.75f)
+                        canvas.drawLine(x, dp(2f), x, height - dp(7f), paint)
+                        beat += actualStride.toLong()
+                        drawn++
                     }
                 }
+                // Live beat-position rail: shows progress through the current estimated beat.
+                val position = player.currentPosition.coerceAtLeast(0L)
+                val phaseMs = ((position.toDouble() - gridOffsetMs) % beatMs + beatMs) % beatMs
+                val phase = (phaseMs / beatMs).toFloat().coerceIn(0f, 1f)
+                val railLeft = dp(4f)
+                val railRight = width.toFloat() - dp(4f)
+                val railY = height.toFloat() - dp(3f)
+                paint.color = Color.argb(85, 125, 145, 175)
+                paint.strokeWidth = dp(2f)
+                canvas.drawLine(railLeft, railY, railRight, railY, paint)
+                paint.color = accent
+                canvas.drawLine(railLeft, railY, railLeft + (railRight - railLeft) * phase, railY, paint)
             }
             paint.strokeWidth = maxOf(dp(1f), step * 0.66f)
             paint.strokeCap = Paint.Cap.ROUND
