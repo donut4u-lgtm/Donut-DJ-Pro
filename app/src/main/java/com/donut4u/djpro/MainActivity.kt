@@ -769,6 +769,14 @@ class MainActivity : AppCompatActivity() {
             saveLoopMemory(index)
             if (wasActive) Toast.makeText(this, "Loop exited", Toast.LENGTH_SHORT).show()
         })
+        lateinit var loopToggleButton: Button
+        loopToggleButton = djButton(if (loopActive[index]) "Ⅱ  PAUSE LOOP" else "▶  RESUME LOOP", Color.rgb(70, 220, 160)) {
+            toggleLoop(index)
+            loopToggleButton.text = if (loopActive[index]) "Ⅱ  PAUSE LOOP" else "▶  RESUME LOOP"
+            loopToggleButton.setTextColor(if (loopActive[index]) Color.rgb(255, 190, 70) else Color.rgb(70, 220, 160))
+        }
+        loopToggleButton.setTextColor(if (loopActive[index]) Color.rgb(255, 190, 70) else Color.rgb(70, 220, 160))
+        panel.addView(loopToggleButton)
         panel.addView(djButton("RECALL SAVED LOOP", accent) {
             val savedStart = loopStart[index]
             val savedEnd = loopEnd[index]
@@ -1712,6 +1720,35 @@ class MainActivity : AppCompatActivity() {
         }
         lastTap[index] = now
         tapCounts[index]++
+    }
+
+    private fun toggleLoop(index: Int) {
+        val p = player(index)
+        if (p.mediaItemCount == 0 || p.duration <= 0L ||
+            p.duration == androidx.media3.common.C.TIME_UNSET) {
+            Toast.makeText(this, "Load a track before toggling a loop", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val start = loopStart[index]
+        val end = loopEnd[index]
+        if (start < 0L || end <= start || end > p.duration) {
+            Toast.makeText(this, "Set or recall a valid loop first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (loopActive[index]) {
+            loopActive[index] = false
+            saveLoopMemory(index)
+            refreshTrackStatus()
+            Toast.makeText(this, "Loop paused — points kept", Toast.LENGTH_SHORT).show()
+        } else {
+            loopActive[index] = true
+            p.seekTo(start)
+            p.play()
+            startLoopMonitor()
+            saveLoopMemory(index)
+            refreshTrackStatus()
+            Toast.makeText(this, "Loop resumed", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun adjustLoopLength(index: Int, factor: Float) {
