@@ -830,6 +830,16 @@ class MainActivity : AppCompatActivity() {
         bpmRow.addView(djButton("TAP BPM", accent) { tapTempo(index) })
         bpmRow.addView(djButton("BEAT SYNC", accent) { beatSync(index) })
         panel.addView(bpmRow)
+        val beatJumpRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        beatJumpRow.addView(djButton("◀ 4 BEATS", accent) { beatJump(index, -4) },
+            LinearLayout.LayoutParams(0, dp(32), 1f))
+        beatJumpRow.addView(djButton("◀ 1 BEAT", accent) { beatJump(index, -1) },
+            LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
+        beatJumpRow.addView(djButton("1 BEAT ▶", accent) { beatJump(index, 1) },
+            LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
+        beatJumpRow.addView(djButton("4 BEATS ▶", accent) { beatJump(index, 4) },
+            LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
+        panel.addView(beatJumpRow)
         return panel
     }
 
@@ -1844,6 +1854,27 @@ class MainActivity : AppCompatActivity() {
             p.seekTo(newStart)
             p.play()
         }
+        refreshTrackStatus()
+    }
+
+    private fun beatJump(index: Int, beats: Int) {
+        val p = player(index)
+        if (p.mediaItemCount == 0 || p.duration <= 0L ||
+            p.duration == androidx.media3.common.C.TIME_UNSET) {
+            Toast.makeText(this, "Load a track before beat jumping", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val beatMs = (60000.0 / bpm[index].coerceIn(60f, 200f)).toLong().coerceAtLeast(1L)
+        val target = (p.currentPosition + beatMs * beats.toLong()).coerceIn(0L, p.duration)
+        if (target == p.currentPosition) {
+            Toast.makeText(this, "Track boundary reached", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (loopActive[index]) {
+            loopActive[index] = false
+            saveLoopMemory(index)
+        }
+        p.seekTo(target)
         refreshTrackStatus()
     }
 
