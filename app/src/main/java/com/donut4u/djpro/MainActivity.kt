@@ -547,7 +547,8 @@ class MainActivity : AppCompatActivity() {
             val cueRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (column in 0..3) {
                 val cue = rowIndex * 4 + column
-                val cueButton = djButton(
+                lateinit var cueButton: Button
+                cueButton = djButton(
                     if (cuePoints[cue] > 0L) "● CUE " + (cue + 1) else "HOT CUE " + (cue + 1),
                     if (cuePoints[cue] > 0L) Color.rgb(255, 190, 70) else accent
                 ) {
