@@ -92,6 +92,7 @@ class MainActivity : AppCompatActivity() {
     private val loopRollWasPlaying = BooleanArray(2)
     private val bpm = floatArrayOf(120f, 120f)
     private val pitchRange = floatArrayOf(0.08f, 0.08f)
+    private val keyLockEnabled = BooleanArray(2)
     private val lastTap = LongArray(2)
     private val tapIntervals = Array(2) { LongArray(4) }
     private val tapCounts = IntArray(2)
@@ -649,6 +650,17 @@ class MainActivity : AppCompatActivity() {
             root.findViewWithTag<TextView>("pitch_readout_" + index)?.text = "PITCH: +0.00%"
         }, LinearLayout.LayoutParams(0, dp(32), 1f).apply { leftMargin = dp(3) })
         panel.addView(pitchRanges)
+        lateinit var keyLockButton: Button
+        keyLockButton = djButton("KEY LOCK: " + if (keyLockEnabled[index]) "ON" else "OFF", Color.rgb(255, 190, 70)) {
+            keyLockEnabled[index] = !keyLockEnabled[index]
+            performancePrefs.edit().putBoolean("d" + index + "_key_lock", keyLockEnabled[index]).apply()
+            keyLockButton.text = "KEY LOCK: " + if (keyLockEnabled[index]) "ON" else "OFF"
+            keyLockButton.setTextColor(if (keyLockEnabled[index]) Color.rgb(70, 255, 150) else Color.rgb(255, 190, 70))
+            applyPitch(index, pitchSeek.progress)
+            Toast.makeText(this, if (keyLockEnabled[index]) "Key lock on — pitch preserved" else "Key lock off — vinyl pitch", Toast.LENGTH_SHORT).show()
+        }
+        keyLockButton.setTextColor(if (keyLockEnabled[index]) Color.rgb(70, 255, 150) else Color.rgb(255, 190, 70))
+        panel.addView(keyLockButton, LinearLayout.LayoutParams(-1, dp(32)))
         val nudgeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf("NUDGE −" to 0.96f, "NUDGE +" to 1.04f).forEach { (label, factor) ->
             val nudge = djButton(label, accent) {}
@@ -656,7 +668,8 @@ class MainActivity : AppCompatActivity() {
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> {
                         val base = 1f + ((pitchSeek.progress - 100) / 100f) * pitchRange[index]
-                        player.playbackParameters = PlaybackParameters((base * factor).coerceIn(0.5f, 1.5f))
+                        val speed = (base * factor).coerceIn(0.5f, 1.5f)
+                        player.playbackParameters = PlaybackParameters(speed, if (keyLockEnabled[index]) 1f else speed)
                     }
                     android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
                         applyPitch(index, pitchSeek.progress)
@@ -1116,6 +1129,7 @@ class MainActivity : AppCompatActivity() {
             bpm[deck] = prefs.getFloat("d" + deck + "_bpm", 120f).coerceIn(60f, 200f)
             pitchRange[deck] = prefs.getInt("d" + deck + "_pitch_range", 8)
                 .coerceIn(8, 50).let { it / 100f }
+            keyLockEnabled[deck] = prefs.getBoolean("d" + deck + "_key_lock", false)
         }
     }
 
@@ -1671,7 +1685,7 @@ class MainActivity : AppCompatActivity() {
     private fun applyPitch(index: Int, value: Int) {
         val normalized = (value - 100) / 100f
         val speed = (1f + normalized * pitchRange[index]).coerceIn(0.5f, 1.5f)
-        player(index).playbackParameters = PlaybackParameters(speed)
+        player(index).playbackParameters = PlaybackParameters(speed, if (keyLockEnabled[index]) 1f else speed)
     }
 
     private fun tapTempo(index: Int) {
