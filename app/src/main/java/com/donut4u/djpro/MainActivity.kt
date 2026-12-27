@@ -211,10 +211,24 @@ class MainActivity : AppCompatActivity() {
 
         val decksPage = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         decksPage.addView(deckPanel(0), LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = dp(3) })
-        decksPage.addView(ScrollView(this).apply {
+        // Middle column: the mixer, with the app name pinned at the bottom.
+        val middle = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        middle.addView(ScrollView(this).apply {
             isFillViewport = true
             addView(buildCenterMixer())
-        }, LinearLayout.LayoutParams(dp(mixerWidthDp), -1))
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        middle.addView(TextView(this).apply {
+            text = android.text.SpannableString("DONUT DJ PRO").apply {
+                setSpan(android.text.style.ForegroundColorSpan(Color.rgb(0, 245, 210)), 6, length, 0)
+            }
+            textSize = 15f
+            letterSpacing = 0.12f
+            maxLines = 1
+            gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        }, LinearLayout.LayoutParams(-1, -2))
+        decksPage.addView(middle, LinearLayout.LayoutParams(dp(mixerWidthDp), -1))
         decksPage.addView(deckPanel(1), LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = dp(3) })
 
         val pages = LinkedHashMap<String, View>()
@@ -302,7 +316,7 @@ class MainActivity : AppCompatActivity() {
         for (i in 0..1) {
             val accent = if (i == 0) Color.rgb(0, 245, 210) else Color.rgb(255, 48, 132)
             mixer.addView(WaveformView(this, accent, player(i), { bpm[i] }, { beatgridOffsetMs[i] }).apply { tag = "waveform_" + i },
-                LinearLayout.LayoutParams(-1, dp(50)))
+                LinearLayout.LayoutParams(-1, dp(46)))
             // Level meter under each waveform.
             mixer.addView(VuMeterView(this).apply { tag = "vu_" + i },
                 LinearLayout.LayoutParams(-1, dp(11)).apply { topMargin = dp(2); bottomMargin = dp(3) })
@@ -322,7 +336,7 @@ class MainActivity : AppCompatActivity() {
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
                 setTextColor(Color.WHITE)
             }, LinearLayout.LayoutParams(dp(62), -2))
-            row.addView(bar, LinearLayout.LayoutParams(0, dp(30), 1f))
+            row.addView(bar, LinearLayout.LayoutParams(0, dp(27), 1f))
             mixer.addView(row)
         }
         master = SeekBar(this).apply {
