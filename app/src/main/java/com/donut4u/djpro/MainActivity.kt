@@ -456,6 +456,22 @@ class MainActivity : AppCompatActivity() {
         airButton?.let { if (it.text.toString() != label) it.text = label }
     }
 
+    // Picks the playing deck that listeners hear loudest.
+    private fun updateNowPlaying() {
+        var deck = -1
+        for (i in 0..1) {
+            if (player(i).isPlaying && deckVolume[i] > 0f &&
+                (deck < 0 || deckVolume[i] > deckVolume[deck])) deck = i
+        }
+        if (deck < 0) return
+        val info = player(deck).currentMediaItem?.mediaMetadata ?: return
+        val title = info.title?.toString() ?: return
+        val singer = info.artist?.toString()
+        BroadcastService.nowPlaying =
+            if (singer.isNullOrBlank() || singer == "Unknown artist" || singer == "<unknown>") title
+            else singer + " - " + title
+    }
+
     /** Server details come from the radio website. */
     private fun showRadioSettings() {
         val prefs = getSharedPreferences(BroadcastService.PREFS, MODE_PRIVATE)
@@ -1206,6 +1222,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshTrackStatus() {
         updateAirButton()
+        updateNowPlaying()
         for (i in 0..1) {
             val p = player(i)
             playNextInQueue(i)
@@ -1411,6 +1428,16 @@ class MainActivity : AppCompatActivity() {
         saveSession()
     }
 
+    private fun fileName(uri: Uri): String {
+        try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0)?.let { name -> return name.substringBeforeLast('.') }
+            }
+        } catch (_: Exception) {}
+        return uri.lastPathSegment ?: "Untitled track"
+    }
+
     private fun loadTrack(index: Int, uri: Uri) {
         val p = player(index)
         cuePosition[index] = 0L
@@ -1441,11 +1468,11 @@ class MainActivity : AppCompatActivity() {
         try {
             metadata.setDataSource(this, uri)
             title = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                ?: uri.lastPathSegment ?: "Untitled track"
+                ?: fileName(uri)
             artist = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: "Unknown artist"
             durationMs = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
         } catch (_: Exception) {
-            title = uri.lastPathSegment ?: "Untitled track"
+            title = fileName(uri)
             artist = "Unknown artist"
         } finally {
             try { metadata.release() } catch (_: Exception) {}
