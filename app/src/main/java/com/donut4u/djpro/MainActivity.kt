@@ -125,7 +125,8 @@ class MainActivity : AppCompatActivity() {
     private val samplePlayers = arrayOfNulls<ExoPlayer>(8)
     private var sampleTarget = 0
     private var pendingLibraryDeck = 0
-    private data class LibraryTrack(val title: String, val artist: String, val uri: Uri) {
+    private data class LibraryTrack(val title: String, val artist: String, val uri: Uri,
+                                    val fingerprint: String) {
         override fun toString(): String = title + "  —  " + artist
     }
     // Songs waiting to play on each deck (cleared when the app closes).
@@ -1214,13 +1215,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Starts the next queued song only when the current one finished while playing.
+    // Moves on when a song finished while playing, or when its file cannot play.
     private fun playNextInQueue(index: Int) {
         val p = player(index)
-        if (p.playbackState != androidx.media3.common.Player.STATE_ENDED || !p.playWhenReady) return
+        val finished = p.playbackState == androidx.media3.common.Player.STATE_ENDED && p.playWhenReady
+        val failed = p.playerError != null
+        if (!finished && !failed) return
         val next = trackQueue[index].removeFirstOrNull() ?: return
         loadTrack(index, next.uri)
-        p.play()
+        // A skipped file keeps the deck paused or playing, as it was.
+        if (finished) p.play()
     }
 
     private fun addToQueue(index: Int, tracks: List<LibraryTrack>) {
@@ -1459,7 +1463,10 @@ class MainActivity : AppCompatActivity() {
         for (index in 0..1) {
             player(index).addListener(object : androidx.media3.common.Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    showPlaybackError(index, error)
+                    // With songs waiting, a bad file is skipped by playNextInQueue.
+                    if (trackQueue[index].isEmpty()) showPlaybackError(index, error)
+                    else Toast.makeText(this@MainActivity, "Skipped a file that cannot play",
+                        Toast.LENGTH_SHORT).show()
                     updateDeckStatus(index)
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1748,7 +1755,9 @@ class MainActivity : AppCompatActivity() {
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DURATION
         )
         try {
             contentResolver.query(
@@ -1761,12 +1770,19 @@ class MainActivity : AppCompatActivity() {
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                 val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
                     val title = cursor.getString(titleColumn) ?: "Unknown track"
                     val artist = cursor.getString(artistColumn) ?: "Unknown artist"
+                    // Copies of one song share size and length, even if renamed.
+                    val size = cursor.getLong(sizeColumn)
+                    val fingerprint = if (size > 0L) "" + size + ":" + cursor.getLong(durationColumn)
+                        else "id:" + id
                     tracks.add(LibraryTrack(title, artist,
-                        ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)))
+                        ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id),
+                        fingerprint))
                 }
             }
         } catch (_: Exception) {
@@ -1778,59 +1794,121 @@ class MainActivity : AppCompatActivity() {
             if (deck == 0) pickA.launch(arrayOf("audio/*")) else pickB.launch(arrayOf("audio/*"))
             return
         }
+        // Songs already on a deck (loaded or waiting) cannot be picked again.
+        fun songsOn(index: Int): Set<String> {
+            val keys = HashSet<String>()
+            trackQueue[index].forEach { keys.add(it.fingerprint) }
+            if (player(index).mediaItemCount > 0) {
+                tracks.firstOrNull { it.uri.toString() == loadedTrackUris[index] }
+                    ?.let { keys.add(it.fingerprint) }
+            }
+            return keys
+        }
+        val onThisDeck = songsOn(deck)
+        val onOtherDeck = songsOn(1 - deck)
+        fun taken(track: LibraryTrack) =
+            track.fingerprint in onThisDeck || track.fingerprint in onOtherDeck
+        // Each song is listed once, even if the phone holds several copies.
+        val unique = tracks.distinctBy { it.fingerprint }
+        val shown = ArrayList(unique)
+        val selected = LinkedHashMap<String, LibraryTrack>()
+        val deckName = if (deck == 0) "A" else "B"
+        val otherName = if (deck == 0) "B" else "A"
+
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = shown.size
+            override fun getItem(position: Int) = shown[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val row = (convertView ?: layoutInflater.inflate(
+                    android.R.layout.simple_list_item_multiple_choice, parent, false)) as CheckedTextView
+                val track = shown[position]
+                row.text = track.toString() + when (track.fingerprint) {
+                    in onOtherDeck -> "   (on Deck " + otherName + ")"
+                    in onThisDeck -> "   (already added)"
+                    else -> ""
+                }
+                row.isChecked = track.fingerprint in selected
+                row.alpha = if (taken(track)) 0.4f else 1f
+                return row
+            }
+        }
+        val count = TextView(this).apply { text = "0 selected"; textSize = 13f }
+        fun redraw() {
+            count.text = "" + selected.size + " selected"
+            adapter.notifyDataSetChanged()
+        }
+        // Ticks the next free songs from the top of the list.
+        fun pick(amount: Int) {
+            shown.filter { !taken(it) && it.fingerprint !in selected }.take(amount)
+                .forEach { selected[it.fingerprint] = it }
+            redraw()
+        }
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun addButton(label: String, action: () -> Unit) {
+            buttons.addView(Button(this).apply {
+                text = label
+                textSize = 11f
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        addButton("+10") { pick(10) }
+        addButton("+20") { pick(20) }
+        addButton("ALL") { pick(shown.size) }
+        addButton("NONE") { selected.clear(); redraw() }
         val search = EditText(this).apply {
-            hint = "Search title or artist…"
+            hint = "Search (optional)…"
             setSingleLine(true)
             textSize = 15f
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.rgb(145, 160, 181))
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-            background = panelBackground(Color.rgb(15, 20, 38), dp(9).toFloat())
         }
-        val list = ListView(this).apply {
-            divider = android.graphics.drawable.ColorDrawable(Color.rgb(45, 55, 70))
-            dividerHeight = dp(1)
-            isFastScrollEnabled = true
-        }
-        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, tracks)
+        val list = ListView(this).apply { isFastScrollEnabled = true }
         list.adapter = adapter
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(6), dp(12), dp(4))
-            addView(search, LinearLayout.LayoutParams(-1, dp(48)))
-            addView(list, LinearLayout.LayoutParams(-1, dp(360)))
+            addView(buttons)
+            addView(count)
+            addView(search, LinearLayout.LayoutParams(-1, dp(44)))
+            // Sized from the screen so it also fits in landscape.
+            addView(list, LinearLayout.LayoutParams(-1,
+                (resources.displayMetrics.heightPixels * 0.38f).toInt()))
         }
         val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle(if (deck == 0) "LOAD TO DECK A  •  ${tracks.size} TRACKS" else "LOAD TO DECK B  •  ${tracks.size} TRACKS")
+            .setTitle("DECK " + deckName + "  •  " + unique.size + " SONGS")
             .setView(content)
-            .setPositiveButton("QUEUE ALL") { _, _ ->
-                // Queues what is listed now, so a search narrows the selection.
-                val shown = ArrayList<LibraryTrack>()
-                for (i in 0 until adapter.count) adapter.getItem(i)?.let { shown.add(it) }
-                addToQueue(deck, shown)
-            }
+            .setPositiveButton("ADD") { _, _ -> addToQueue(deck, selected.values.toList()) }
             .setNeutralButton("CLEAR QUEUE") { _, _ ->
                 trackQueue[deck].clear()
                 Toast.makeText(this, "Queue cleared", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("CANCEL", null)
             .create()
-        // Long-press a song to add it to the queue; the list stays open.
-        list.setOnItemLongClickListener { _, _, position, _ ->
-            adapter.getItem(position)?.let { addToQueue(deck, listOf(it)) }
-            true
-        }
+        // Tap ticks or unticks a song.
         list.setOnItemClickListener { _, _, position, _ ->
-            val chosenTrack = adapter.getItem(position)
-            if (chosenTrack != null) {
-                dialog.dismiss()
-                loadTrack(deck, chosenTrack.uri)
+            val track = shown[position]
+            if (taken(track)) {
+                Toast.makeText(this, "That song is already on a deck", Toast.LENGTH_SHORT).show()
+            } else {
+                if (selected.remove(track.fingerprint) == null) selected[track.fingerprint] = track
+                redraw()
             }
+        }
+        // Long-press loads a song immediately.
+        list.setOnItemLongClickListener { _, _, position, _ ->
+            val track = shown[position]
+            if (track.fingerprint !in onOtherDeck) {
+                dialog.dismiss()
+                loadTrack(deck, track.uri)
+            }
+            true
         }
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
-                adapter.filter.filter(text)
+                val query = text?.toString()?.trim().orEmpty()
+                shown.clear()
+                shown.addAll(unique.filter { it.toString().contains(query, ignoreCase = true) })
+                adapter.notifyDataSetChanged()
             }
             override fun afterTextChanged(editable: android.text.Editable?) {}
         })
