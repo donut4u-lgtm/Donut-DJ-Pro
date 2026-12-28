@@ -15,6 +15,7 @@ import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -49,6 +50,8 @@ class BroadcastService : Service() {
             private set
         /** "Singer - Title" of the song listeners hear; set by the DJ screen. */
         @Volatile var nowPlaying = ""
+        /** True while the DJ is talking; the music is lowered under the voice. */
+        @Volatile var micOn = false
     }
 
     @Volatile private var running = false
@@ -71,8 +74,10 @@ class BroadcastService : Service() {
         active = true
         running = true
         createChannel()
-        startForeground(NOTIFICATION_ID, notification("Connecting to your radio…"),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        // Keeps the microphone working if the app is in the background.
+        if (Build.VERSION.SDK_INT >= 30) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        startForeground(NOTIFICATION_ID, notification("Connecting to your radio…"), types)
         try {
             val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
             val data = (if (Build.VERSION.SDK_INT >= 33) {
@@ -116,6 +121,9 @@ class BroadcastService : Service() {
     private fun stream(record: AudioRecord) {
         var encoder: MediaCodec? = null
         var message = "Off air"
+        var mic: AudioRecord? = null
+        var musicLevel = 1f
+        val voice = ShortArray(1024)
         try {
             val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
             val bitrate = prefs.getInt("bitrate", 128)
@@ -149,6 +157,36 @@ class BroadcastService : Service() {
                         i += 4
                     }
                 }
+                // Voice over: the microphone is opened only while TALK is on.
+                if (micOn && mic == null) {
+                    mic = openMic()
+                    if (mic == null) {
+                        micOn = false
+                        show("Microphone could not start")
+                    }
+                } else if (!micOn && mic != null) {
+                    closeMic(mic)
+                    mic = null
+                }
+                val spoken = mic?.read(voice, 0, count / 4, AudioRecord.READ_NON_BLOCKING) ?: 0
+                val target = if (mic != null) 0.3f else 1f
+                if (mic != null || musicLevel < 1f) {
+                    var frame = 0
+                    while (frame * 4 + 3 < count) {
+                        // The music fades down and up smoothly.
+                        musicLevel += (target - musicLevel) * 0.0005f
+                        if (target == 1f && musicLevel > 0.999f) musicLevel = 1f
+                        val talk = if (frame < spoken) voice[frame] * 1.5f else 0f
+                        for (side in 0..1) {
+                            val at = frame * 4 + side * 2
+                            val music = ((pcm[at].toInt() and 0xFF) or (pcm[at + 1].toInt() shl 8)).toShort()
+                            val mixed = (music * musicLevel + talk).toInt().coerceIn(-32768, 32767)
+                            pcm[at] = mixed.toByte()
+                            pcm[at + 1] = (mixed shr 8).toByte()
+                        }
+                        frame++
+                    }
+                }
                 var index = codec.dequeueInputBuffer(10000)
                 while (index < 0 && running) {
                     drain(codec, info, output)
@@ -166,10 +204,33 @@ class BroadcastService : Service() {
         } catch (e: Exception) {
             if (running) message = "Radio stopped: " + (e.message ?: e.javaClass.simpleName)
         } finally {
+            mic?.let { closeMic(it) }
+            micOn = false
             try { encoder?.stop() } catch (_: Exception) {}
             try { encoder?.release() } catch (_: Exception) {}
             Handler(Looper.getMainLooper()).post { finish(message) }
         }
+    }
+
+    private fun openMic(): AudioRecord? = try {
+        val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val record = AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 8192))
+        if (record.state == AudioRecord.STATE_INITIALIZED) {
+            record.startRecording()
+            record
+        } else {
+            record.release()
+            null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun closeMic(record: AudioRecord) {
+        try { record.stop() } catch (_: Exception) {}
+        try { record.release() } catch (_: Exception) {}
     }
 
     private fun connect(bitrate: Int): OutputStream {
