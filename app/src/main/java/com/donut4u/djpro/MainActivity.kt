@@ -165,8 +165,8 @@ class MainActivity : AppCompatActivity() {
     private val waveformGeneration = IntArray(2)
     private val waveformData = arrayOfNulls<FloatArray>(2)
     private val trackDurationMs = LongArray(2)
-    private val pickA = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(0, uri) } }
-    private val pickB = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> loadTrack(1, uri) } }
+    private val pickA = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> keepAccess(uri); loadTrack(0, uri) } }
+    private val pickB = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> keepAccess(uri); loadTrack(1, uri) } }
     private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) showMusicLibrary(pendingLibraryDeck)
         else Toast.makeText(this, "Allow audio access to browse your music library", Toast.LENGTH_LONG).show()
@@ -185,6 +185,7 @@ class MainActivity : AppCompatActivity() {
         // preparing eight extra ExoPlayers during startup can exhaust decoder/audio
         // resources on mid-range phones before the DJ console is displayed.
         buildScreen()
+        restoreSession()
         handler.post(progressTick)
     }
 
@@ -1215,6 +1216,64 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // Lets a song chosen with "+ FILE" be opened again after the app restarts.
+    private fun keepAccess(uri: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {}
+    }
+
+    // Remembers the loaded song and the waiting songs of both decks.
+    private fun saveSession() {
+        val editor = getSharedPreferences("donut_dj_session", MODE_PRIVATE).edit()
+        for (i in 0..1) {
+            val queue = org.json.JSONArray()
+            trackQueue[i].forEach {
+                queue.put(org.json.JSONObject()
+                    .put("title", it.title)
+                    .put("artist", it.artist)
+                    .put("uri", it.uri.toString())
+                    .put("fingerprint", it.fingerprint))
+            }
+            editor.putString("queue_" + i, queue.toString())
+            editor.putString("current_" + i, loadedTrackUris[i])
+        }
+        editor.apply()
+    }
+
+    private fun canOpen(uri: Uri): Boolean = try {
+        contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun restoreSession() {
+        val prefs = getSharedPreferences("donut_dj_session", MODE_PRIVATE)
+        // Read everything first: loading a song saves the session again.
+        val current = Array(2) { prefs.getString("current_" + it, null) }
+        for (i in 0..1) {
+            try {
+                val queue = org.json.JSONArray(prefs.getString("queue_" + i, "[]") ?: "[]")
+                for (n in 0 until queue.length()) {
+                    val song = queue.getJSONObject(n)
+                    trackQueue[i].add(LibraryTrack(song.getString("title"), song.getString("artist"),
+                        Uri.parse(song.getString("uri")), song.getString("fingerprint")))
+                }
+            } catch (_: Exception) {
+                trackQueue[i].clear()
+            }
+        }
+        for (i in 0..1) {
+            var uri = current[i]?.let { Uri.parse(it) }?.takeIf { canOpen(it) }
+            // The saved song was moved or deleted: use the next waiting one.
+            while (uri == null) {
+                val next = trackQueue[i].removeFirstOrNull() ?: break
+                uri = next.uri.takeIf { canOpen(it) }
+            }
+            uri?.let { loadTrack(i, it) }
+        }
+    }
+
     // Moves on when a song finished while playing, or when its file cannot play.
     private fun playNextInQueue(index: Int) {
         val p = player(index)
@@ -1234,6 +1293,7 @@ class MainActivity : AppCompatActivity() {
         if (player(index).mediaItemCount == 0) loadTrack(index, trackQueue[index].removeFirst().uri)
         Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") + " queue: " +
             trackQueue[index].size + " waiting", Toast.LENGTH_SHORT).show()
+        saveSession()
     }
 
     private fun loadTrack(index: Int, uri: Uri) {
@@ -1289,6 +1349,8 @@ class MainActivity : AppCompatActivity() {
         scratchDecks[index].setAudio(null)
         root.findViewWithTag<WaveformView>("waveform_" + index)?.setWaveform(null, "ANALYZING AUDIO + BPM…")
         waveformExecutor.execute {
+            // Do not spend time on a song that has already been replaced.
+            if (waveformGeneration[index] != generation) return@execute
             val scratchAudio = try { ScratchAudioDeck.decode(this, uri) } catch (_: Exception) { null }
             val peaks = scratchAudio?.waveform ?: try { AudioWaveformDecoder.decode(this, uri) } catch (_: Exception) { null }
             handler.post {
@@ -1337,6 +1399,7 @@ class MainActivity : AppCompatActivity() {
         root.findViewWithTag<TextView>("track_" + index)?.text = title
         root.findViewWithTag<TextView>("overview_track_" + index)?.text = title + "  •  " + artist
         Toast.makeText(this, "Loaded " + title + " on Deck " + (if (index == 0) "A" else "B"), Toast.LENGTH_SHORT).show()
+        saveSession()
     }
 
     private val volumeListener = object : SeekBar.OnSeekBarChangeListener {
@@ -1465,8 +1528,9 @@ class MainActivity : AppCompatActivity() {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     // With songs waiting, a bad file is skipped by playNextInQueue.
                     if (trackQueue[index].isEmpty()) showPlaybackError(index, error)
-                    else Toast.makeText(this@MainActivity, "Skipped a file that cannot play",
-                        Toast.LENGTH_SHORT).show()
+                    else Toast.makeText(this@MainActivity, "Skipped: " +
+                        (player(index).currentMediaItem?.mediaMetadata?.title ?: "a file") +
+                        " (" + error.errorCodeName + ")", Toast.LENGTH_SHORT).show()
                     updateDeckStatus(index)
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1879,6 +1943,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("ADD") { _, _ -> addToQueue(deck, selected.values.toList()) }
             .setNeutralButton("CLEAR QUEUE") { _, _ ->
                 trackQueue[deck].clear()
+                saveSession()
                 Toast.makeText(this, "Queue cleared", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("CANCEL", null)
