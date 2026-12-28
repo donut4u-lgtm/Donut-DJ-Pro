@@ -325,7 +325,17 @@ internal class ScratchAudioDeck {
     }
 
     companion object {
-        fun decode(context: Context, uri: Uri): ScratchAudioData? {
+        // One song is unpacked at a time, and running out of memory only turns
+        // scratching off for that song instead of closing the app.
+        fun decode(context: Context, uri: Uri): ScratchAudioData? = synchronized(this) {
+            try {
+                decodeSong(context, uri)
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+        }
+
+        private fun decodeSong(context: Context, uri: Uri): ScratchAudioData? {
             val extractor = MediaExtractor()
             var codec: MediaCodec? = null
             val pcm = ShortArrayBuilder()
@@ -358,7 +368,11 @@ internal class ScratchAudioDeck {
                 var outputFormat = format
                 var trackDurationUs = if (format.containsKey(MediaFormat.KEY_DURATION))
                     format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(0L) else 0L
-                var maxPcmSamples = sampleRate * 2 * 60 * 12
+                // Each deck may use about a fifth of the app's memory (2 bytes a sample).
+                val memoryLimit = (Runtime.getRuntime().maxMemory() / 10L).toInt()
+                var maxPcmSamples = minOf(sampleRate * 2 * 60 * 12, memoryLimit)
+                // Too long to hold: play normally, without scratching.
+                if (trackDurationUs / 1_000_000L * sampleRate * 2 > memoryLimit) return null
                 val waveformPeaks = FloatArray(4800)
                 var idleLoops = 0
 
@@ -401,7 +415,7 @@ internal class ScratchAudioDeck {
                             outputFormat = codec.outputFormat
                             sampleRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                             channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
-                            maxPcmSamples = sampleRate * 2 * 60 * 12
+                            maxPcmSamples = minOf(sampleRate * 2 * 60 * 12, memoryLimit)
                             if (outputFormat.containsKey(MediaFormat.KEY_DURATION)) {
                                 trackDurationUs = outputFormat.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(trackDurationUs)
                             }
