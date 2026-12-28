@@ -1,0 +1,306 @@
+package com.donut4u.djpro
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.util.Base64
+import android.widget.Toast
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import kotlin.concurrent.thread
+
+/** Sends the live DJ mix as AAC audio to an Icecast or Shoutcast radio server. */
+class BroadcastService : Service() {
+    companion object {
+        const val ACTION_START = "com.donut4u.djpro.AIR_START"
+        const val ACTION_STOP = "com.donut4u.djpro.AIR_STOP"
+        const val EXTRA_RESULT_CODE = "projection_result_code"
+        const val EXTRA_RESULT_DATA = "projection_result_data"
+        const val PREFS = "donut_dj_radio"
+        private const val CHANNEL_ID = "donut_dj_radio"
+        private const val NOTIFICATION_ID = 7501
+        private const val SAMPLE_RATE = 44100
+
+        /** True from the moment GO ON AIR starts until the stream has ended. */
+        @Volatile var active = false
+            private set
+        @Volatile var connected = false
+            private set
+    }
+
+    @Volatile private var running = false
+    @Volatile private var socket: Socket? = null
+    private var projection: MediaProjection? = null
+    private var recorder: AudioRecord? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> begin(intent)
+            ACTION_STOP -> end()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun begin(intent: Intent) {
+        if (active || Build.VERSION.SDK_INT < 29) return
+        active = true
+        running = true
+        createChannel()
+        startForeground(NOTIFICATION_ID, notification("Connecting to your radio…"),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        try {
+            val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+            val data = (if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
+            }) ?: throw IllegalStateException("Permission data is missing")
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val granted = manager.getMediaProjection(code, data)
+                ?: throw IllegalStateException("Permission was not accepted")
+            projection = granted
+            // Android 14 requires a callback before capturing.
+            granted.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { end() }
+            }, Handler(Looper.getMainLooper()))
+            val capture = AudioPlaybackCaptureConfiguration.Builder(granted)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUid(android.os.Process.myUid())
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                .build()
+            val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+            val record = AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(maxOf(minimum * 2, SAMPLE_RATE * 4))
+                .setAudioPlaybackCaptureConfig(capture)
+                .build()
+            recorder = record
+            check(record.state == AudioRecord.STATE_INITIALIZED) { "Audio capture could not start" }
+            thread(name = "DonutRadio") { stream(record) }
+        } catch (e: Exception) {
+            finish("Cannot go on air: " + (e.message ?: "unknown error"))
+        }
+    }
+
+    private fun stream(record: AudioRecord) {
+        var encoder: MediaCodec? = null
+        var message = "Off air"
+        try {
+            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+            val bitrate = prefs.getInt("bitrate", 128)
+            val output = connect(bitrate)
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 2)
+            format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate * 1000)
+            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            encoder = codec
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+            record.startRecording()
+            connected = true
+            show("You are ON AIR")
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, notification("ON AIR"))
+            val pcm = ByteArray(4096)
+            val info = MediaCodec.BufferInfo()
+            var frames = 0L
+            while (running) {
+                val count = record.read(pcm, 0, pcm.size)
+                if (count < 0) throw IllegalStateException("Audio capture stopped")
+                // Headphone split: broadcast only the speaker (left) side.
+                if (CueRouting.split) {
+                    var i = 0
+                    while (i + 3 < count) {
+                        pcm[i + 2] = pcm[i]
+                        pcm[i + 3] = pcm[i + 1]
+                        i += 4
+                    }
+                }
+                var index = codec.dequeueInputBuffer(10000)
+                while (index < 0 && running) {
+                    drain(codec, info, output)
+                    index = codec.dequeueInputBuffer(10000)
+                }
+                if (index >= 0) {
+                    val input = codec.getInputBuffer(index) ?: continue
+                    input.clear()
+                    input.put(pcm, 0, count)
+                    codec.queueInputBuffer(index, 0, count, frames * 1_000_000L / SAMPLE_RATE, 0)
+                    frames += count / 4
+                }
+                drain(codec, info, output)
+            }
+        } catch (e: Exception) {
+            if (running) message = "Radio stopped: " + (e.message ?: e.javaClass.simpleName)
+        } finally {
+            try { encoder?.stop() } catch (_: Exception) {}
+            try { encoder?.release() } catch (_: Exception) {}
+            Handler(Looper.getMainLooper()).post { finish(message) }
+        }
+    }
+
+    private fun connect(bitrate: Int): OutputStream {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val shoutcast = prefs.getInt("type", 0) == 1
+        val host = prefs.getString("host", "").orEmpty()
+        val port = prefs.getInt("port", 8000)
+        val mount = "/" + prefs.getString("mount", "").orEmpty().trim().trimStart('/')
+        val user = prefs.getString("user", "").orEmpty().ifBlank { "source" }
+        val password = prefs.getString("password", "").orEmpty()
+        val connection = Socket()
+        socket = connection
+        // Shoutcast takes the source on the port after the listener port.
+        connection.connect(InetSocketAddress(host, if (shoutcast) port + 1 else port), 10000)
+        connection.soTimeout = 10000
+        val output = connection.getOutputStream()
+        val input = connection.getInputStream()
+        if (shoutcast) {
+            output.write((password + "\r\n").toByteArray())
+            output.flush()
+            val reply = readLine(input)
+            check(reply.startsWith("OK")) { "Server refused the password (" + reply + ")" }
+            output.write(("content-type:audio/aacp\r\nicy-name:Donut DJ Pro\r\n" +
+                "icy-br:" + bitrate + "\r\nicy-pub:0\r\n\r\n").toByteArray())
+        } else {
+            val login = Base64.encodeToString((user + ":" + password).toByteArray(), Base64.NO_WRAP)
+            output.write(("SOURCE " + mount + " HTTP/1.0\r\n" +
+                "Authorization: Basic " + login + "\r\n" +
+                "User-Agent: DonutDJPro\r\nContent-Type: audio/aac\r\n" +
+                "ice-name: Donut DJ Pro\r\nice-bitrate: " + bitrate + "\r\nice-public: 0\r\n\r\n").toByteArray())
+            output.flush()
+            val reply = readLine(input)
+            check(reply.contains("200")) { "Server said: " + reply }
+        }
+        output.flush()
+        return output
+    }
+
+    private fun readLine(input: InputStream): String {
+        val line = StringBuilder()
+        while (line.length < 300) {
+            val value = input.read()
+            if (value < 0 || value == '\n'.code) break
+            if (value != '\r'.code) line.append(value.toChar())
+        }
+        return line.toString()
+    }
+
+    private fun drain(codec: MediaCodec, info: MediaCodec.BufferInfo, output: OutputStream) {
+        while (true) {
+            val index = codec.dequeueOutputBuffer(info, 0)
+            if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue
+            if (index < 0) return
+            val buffer = codec.getOutputBuffer(index)
+            if (buffer != null && info.size > 0 &&
+                (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                val packet = ByteArray(info.size + 7)
+                addAdtsHeader(packet)
+                buffer.position(info.offset)
+                buffer.limit(info.offset + info.size)
+                buffer.get(packet, 7, info.size)
+                output.write(packet)
+            }
+            codec.releaseOutputBuffer(index, false)
+        }
+    }
+
+    // AAC-LC, 44.1 kHz, stereo.
+    private fun addAdtsHeader(packet: ByteArray) {
+        val length = packet.size
+        packet[0] = 0xFF.toByte()
+        packet[1] = 0xF1.toByte()
+        packet[2] = 0x50.toByte()
+        packet[3] = (0x80 or (length shr 11)).toByte()
+        packet[4] = ((length shr 3) and 0xFF).toByte()
+        packet[5] = (((length and 7) shl 5) or 0x1F).toByte()
+        packet[6] = 0xFC.toByte()
+    }
+
+    private fun end() {
+        if (!running) {
+            if (!active) stopSelf()
+            return
+        }
+        running = false
+        // Closing the socket also ends a connection that is still waiting.
+        try { socket?.close() } catch (_: Exception) {}
+    }
+
+    private fun finish(message: String) {
+        running = false
+        try { socket?.close() } catch (_: Exception) {}
+        socket = null
+        try { recorder?.stop() } catch (_: Exception) {}
+        try { recorder?.release() } catch (_: Exception) {}
+        recorder = null
+        val old = projection
+        projection = null
+        try { old?.stop() } catch (_: Exception) {}
+        connected = false
+        active = false
+        show(message)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun show(message: String) {
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Radio broadcast", NotificationManager.IMPORTANCE_LOW))
+        }
+    }
+
+    private fun notification(message: String): Notification {
+        val stop = PendingIntent.getService(this, 7502,
+            Intent(this, BroadcastService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID)
+            else Notification.Builder(this)
+        return builder.setContentTitle("Donut DJ Pro radio")
+            .setContentText(message)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .addAction(Notification.Action.Builder(null, "Go off air", stop).build())
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        end()
+        super.onDestroy()
+    }
+}
