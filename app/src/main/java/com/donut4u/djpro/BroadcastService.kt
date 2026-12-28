@@ -17,6 +17,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -46,6 +47,8 @@ class BroadcastService : Service() {
             private set
         @Volatile var connected = false
             private set
+        /** "Singer - Title" of the song listeners hear; set by the DJ screen. */
+        @Volatile var nowPlaying = ""
     }
 
     @Volatile private var running = false
@@ -127,6 +130,7 @@ class BroadcastService : Service() {
             codec.start()
             record.startRecording()
             connected = true
+            thread(name = "DonutRadioTitle") { sendTitles() }
             show("You are ON AIR")
             getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, notification("ON AIR"))
@@ -202,6 +206,61 @@ class BroadcastService : Service() {
         }
         output.flush()
         return output
+    }
+
+    // Tells the radio server the song title whenever it changes.
+    private fun sendTitles() {
+        var sent = ""
+        var warned = false
+        while (running) {
+            val song = nowPlaying
+            if (song.isNotEmpty() && song != sent) {
+                if (sendTitle(song)) {
+                    sent = song
+                } else if (!warned) {
+                    warned = true
+                    show("Music is on air, but the server did not accept the song title")
+                }
+            }
+            try { Thread.sleep(3000) } catch (_: InterruptedException) { return }
+        }
+    }
+
+    private fun sendTitle(song: String): Boolean = try {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val shoutcast = prefs.getInt("type", 0) == 1
+        val host = prefs.getString("host", "").orEmpty()
+        val port = prefs.getInt("port", 8000)
+        var password = prefs.getString("password", "").orEmpty()
+        val path: String
+        var login = ""
+        if (shoutcast) {
+            // A stream ID typed as "password:#2" is sent separately.
+            var sid = ""
+            val mark = password.lastIndexOf(":#")
+            if (mark >= 0) {
+                sid = "&sid=" + Uri.encode(password.substring(mark + 2))
+                password = password.substring(0, mark)
+            }
+            path = "/admin.cgi?mode=updinfo&pass=" + Uri.encode(password) + sid +
+                "&song=" + Uri.encode(song)
+        } else {
+            val user = prefs.getString("user", "").orEmpty().ifBlank { "source" }
+            val mount = "/" + prefs.getString("mount", "").orEmpty().trim().trimStart('/')
+            login = "Authorization: Basic " +
+                Base64.encodeToString((user + ":" + password).toByteArray(), Base64.NO_WRAP) + "\r\n"
+            path = "/admin/metadata?mode=updinfo&charset=UTF-8&mount=" + Uri.encode(mount) +
+                "&song=" + Uri.encode(song)
+        }
+        Socket().use { connection ->
+            connection.connect(InetSocketAddress(host, port), 8000)
+            connection.soTimeout = 8000
+            connection.getOutputStream().write(("GET " + path + " HTTP/1.0\r\nHost: " + host +
+                "\r\nUser-Agent: Mozilla/5.0 DonutDJPro\r\n" + login + "\r\n").toByteArray())
+            readLine(connection.getInputStream()).contains("200")
+        }
+    } catch (_: Exception) {
+        false
     }
 
     private fun readLine(input: InputStream): String {
