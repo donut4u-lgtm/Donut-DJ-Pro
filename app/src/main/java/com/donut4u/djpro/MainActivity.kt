@@ -151,7 +151,6 @@ class MainActivity : AppCompatActivity() {
             val sample = ensureSamplePlayer(sampleTarget)
             sample.setMediaItem(MediaItem.fromUri(it))
             sample.prepare()
-            root.findViewWithTag<Button>("pad_play_" + sampleTarget)?.text = padLabel(sampleTarget)
         }
     }
     private val handler = Handler(Looper.getMainLooper())
@@ -455,22 +454,6 @@ class MainActivity : AppCompatActivity() {
             else -> "📡 GO ON AIR"
         }
         airButton?.let { if (it.text.toString() != label) it.text = label }
-    }
-
-    // Picks the playing deck that listeners hear loudest.
-    private fun updateNowPlaying() {
-        var deck = -1
-        for (i in 0..1) {
-            if (player(i).isPlaying && deckVolume[i] > 0f &&
-                (deck < 0 || deckVolume[i] > deckVolume[deck])) deck = i
-        }
-        if (deck < 0) return
-        val info = player(deck).currentMediaItem?.mediaMetadata ?: return
-        val title = info.title?.toString() ?: return
-        val singer = info.artist?.toString()
-        BroadcastService.nowPlaying =
-            if (singer.isNullOrBlank() || singer == "Unknown artist" || singer == "<unknown>") title
-            else singer + " - " + title
     }
 
     /** Server details come from the radio website. */
@@ -1223,7 +1206,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshTrackStatus() {
         updateAirButton()
-        updateNowPlaying()
         for (i in 0..1) {
             val p = player(i)
             playNextInQueue(i)
@@ -1429,16 +1411,6 @@ class MainActivity : AppCompatActivity() {
         saveSession()
     }
 
-    private fun fileName(uri: Uri): String {
-        try {
-            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0)?.let { name -> return name.substringBeforeLast('.') }
-            }
-        } catch (_: Exception) {}
-        return uri.lastPathSegment ?: "Untitled track"
-    }
-
     private fun loadTrack(index: Int, uri: Uri) {
         val p = player(index)
         cuePosition[index] = 0L
@@ -1469,11 +1441,11 @@ class MainActivity : AppCompatActivity() {
         try {
             metadata.setDataSource(this, uri)
             title = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                ?: fileName(uri)
+                ?: uri.lastPathSegment ?: "Untitled track"
             artist = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: "Unknown artist"
             durationMs = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
         } catch (_: Exception) {
-            title = fileName(uri)
+            title = uri.lastPathSegment ?: "Untitled track"
             artist = "Unknown artist"
         } finally {
             try { metadata.release() } catch (_: Exception) {}
@@ -2174,25 +2146,18 @@ class MainActivity : AppCompatActivity() {
                     sampleTarget = padIndex
                     samplePicker.launch(arrayOf("audio/*"))
                 })
-                pad.addView(djButton(padLabel(padIndex), accent) {
+                pad.addView(djButton("▶ PAD " + (padIndex + 1), accent) {
                     val sample = try { ensureSamplePlayer(padIndex) } catch (_: Exception) { null }
                     if (sample != null && sample.mediaItemCount > 0) {
                         sample.seekTo(0)
                         sample.play()
                     } else {
-                        Toast.makeText(this, "Sound is not ready", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Load a sample first", Toast.LENGTH_SHORT).show()
                     }
-                }.apply { tag = "pad_play_" + padIndex })
+                })
                 pad.addView(djButton("STOP", Color.LTGRAY) {
                     samplePlayers[padIndex]?.pause()
                     samplePlayers[padIndex]?.seekTo(0)
-                })
-                // Removes your own file and brings back the built-in effect.
-                pad.addView(djButton("RESET", Color.LTGRAY) {
-                    samplePrefs().edit().remove("pad_" + padIndex).apply()
-                    samplePlayers[padIndex]?.pause()
-                    samplePlayers[padIndex]?.clearMediaItems()
-                    root.findViewWithTag<Button>("pad_play_" + padIndex)?.text = padLabel(padIndex)
                 })
                 row.addView(pad, LinearLayout.LayoutParams(0, -2, 1f).apply {
                     if (column > 0) leftMargin = dp(3)
@@ -2201,11 +2166,6 @@ class MainActivity : AppCompatActivity() {
             target.addView(row)
         }
     }
-
-    private fun samplePrefs() = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
-
-    private fun padLabel(index: Int): String =
-        if (samplePrefs().contains("pad_" + index)) "▶ PAD " + (index + 1) else "▶ " + DjSounds.names[index]
 
     private fun beatgridOffsetLabel(index: Int): String =
         "BEATGRID OFFSET: " + (if (beatgridOffsetMs[index] > 0L) "+" else "") + beatgridOffsetMs[index] + " ms"
@@ -2592,11 +2552,6 @@ class MainActivity : AppCompatActivity() {
                         .edit().remove("pad_" + index).apply()
                 }
             }
-        }
-        // No file of your own on this pad: use the built-in DJ effect.
-        if (sample.mediaItemCount == 0) {
-            sample.setMediaItem(MediaItem.fromUri(Uri.fromFile(DjSounds.file(this, index))))
-            sample.prepare()
         }
         return sample
     }
