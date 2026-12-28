@@ -42,12 +42,24 @@ import kotlin.math.sin
 @OptIn(UnstableApi::class)
 class MainActivity : AppCompatActivity() {
     private var recording = false
+    // True when the next screen-capture permission is for the radio, not for recording.
+    private var radioRequested = false
+    private var airButton: Button? = null
     private val recordAudioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) requestMixCaptureConsent()
         else Toast.makeText(this, "Audio recording permission is required to capture the live mix", Toast.LENGTH_LONG).show()
     }
     private val mixCaptureLauncher = registerForActivityResult(StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK && result.data != null) {
+        val forRadio = radioRequested
+        radioRequested = false
+        if (forRadio && result.resultCode == RESULT_OK && result.data != null) {
+            val air = Intent(this, BroadcastService::class.java).apply {
+                action = BroadcastService.ACTION_START
+                putExtra(BroadcastService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(BroadcastService.EXTRA_RESULT_DATA, result.data)
+            }
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(air) else startService(air)
+        } else if (result.resultCode == RESULT_OK && result.data != null) {
             val serviceIntent = Intent(this, MixRecordingService::class.java).apply {
                 action = MixRecordingService.ACTION_START
                 putExtra(MixRecordingService.EXTRA_RESULT_CODE, result.resultCode)
@@ -386,7 +398,10 @@ class MainActivity : AppCompatActivity() {
         mixRecordButton = djButton("●  RECORD MIX", Color.rgb(255, 48, 132)) {
             if (Build.VERSION.SDK_INT < 29) {
                 Toast.makeText(this, "Mix recording requires Android 10 or newer", Toast.LENGTH_LONG).show()
+            } else if (BroadcastService.active) {
+                Toast.makeText(this, "Go off air before recording", Toast.LENGTH_SHORT).show()
             } else if (!recording) {
+                radioRequested = false
                 if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     recordAudioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
                 } else {
@@ -403,7 +418,104 @@ class MainActivity : AppCompatActivity() {
         }
         mixer.addView(headphoneCueRow())
         mixer.addView(mixRecordButton)
+        val radioRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        airButton = djButton("📡 GO ON AIR", Color.rgb(255, 190, 70)) { toggleOnAir() }
+        radioRow.addView(airButton, LinearLayout.LayoutParams(0, dp(34), 2f))
+        radioRow.addView(djButton("⚙ RADIO", Color.WHITE) { showRadioSettings() },
+            LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2) })
+        mixer.addView(radioRow)
         return mixer
+    }
+
+    private fun toggleOnAir() {
+        val host = getSharedPreferences(BroadcastService.PREFS, MODE_PRIVATE).getString("host", "")
+        when {
+            BroadcastService.active -> startService(Intent(this, BroadcastService::class.java)
+                .setAction(BroadcastService.ACTION_STOP))
+            Build.VERSION.SDK_INT < 29 ->
+                Toast.makeText(this, "Radio needs Android 10 or newer", Toast.LENGTH_LONG).show()
+            recording -> Toast.makeText(this, "Stop recording before going on air", Toast.LENGTH_SHORT).show()
+            host.isNullOrBlank() -> showRadioSettings()
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED -> {
+                radioRequested = true
+                recordAudioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+            else -> {
+                radioRequested = true
+                requestMixCaptureConsent()
+            }
+        }
+    }
+
+    private fun updateAirButton() {
+        val label = when {
+            BroadcastService.connected -> "🔴 ON AIR • STOP"
+            BroadcastService.active -> "CONNECTING…"
+            else -> "📡 GO ON AIR"
+        }
+        airButton?.let { if (it.text.toString() != label) it.text = label }
+    }
+
+    /** Server details come from the radio website. */
+    private fun showRadioSettings() {
+        val prefs = getSharedPreferences(BroadcastService.PREFS, MODE_PRIVATE)
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        fun label(value: String) = form.addView(TextView(this).apply { text = value; textSize = 12f })
+        fun field(title: String, value: String, type: Int = android.text.InputType.TYPE_CLASS_TEXT or
+            android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS): EditText {
+            label(title)
+            val box = EditText(this).apply {
+                setSingleLine(true)
+                inputType = type
+                setText(value)
+                imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            }
+            form.addView(box)
+            return box
+        }
+        label("Server type")
+        val types = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val icecast = RadioButton(this).apply { text = "Icecast"; id = View.generateViewId() }
+        val shoutcast = RadioButton(this).apply { text = "Shoutcast"; id = View.generateViewId() }
+        types.addView(icecast)
+        types.addView(shoutcast)
+        types.check(if (prefs.getInt("type", 0) == 1) shoutcast.id else icecast.id)
+        form.addView(types)
+        val host = field("Server / Host (example: radio.mysite.com)", prefs.getString("host", "").orEmpty())
+        val port = field("Port", prefs.getInt("port", 8000).toString(), android.text.InputType.TYPE_CLASS_NUMBER)
+        val mount = field("Mount point (Icecast only, example: /live)", prefs.getString("mount", "").orEmpty())
+        val user = field("Username (Icecast only, blank = source)", prefs.getString("user", "").orEmpty())
+        val password = field("Password", prefs.getString("password", "").orEmpty(),
+            android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val bitrate = field("Bitrate kbps (64 to 192)", prefs.getInt("bitrate", 128).toString(),
+            android.text.InputType.TYPE_CLASS_NUMBER)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Online radio settings")
+            .setView(ScrollView(this).apply { addView(form) })
+            .setPositiveButton("SAVE") { _, _ ->
+                var address = host.text.toString().trim().substringAfter("://").substringBefore('/')
+                var number = port.text.toString().toIntOrNull()
+                // Accept "host:port" typed in one box.
+                if (address.contains(':')) {
+                    number = address.substringAfter(':').toIntOrNull() ?: number
+                    address = address.substringBefore(':')
+                }
+                prefs.edit()
+                    .putInt("type", if (types.checkedRadioButtonId == shoutcast.id) 1 else 0)
+                    .putString("host", address)
+                    .putInt("port", (number ?: 8000).coerceIn(1, 65534))
+                    .putString("mount", mount.text.toString().trim())
+                    .putString("user", user.text.toString().trim())
+                    .putString("password", password.text.toString())
+                    .putInt("bitrate", (bitrate.text.toString().toIntOrNull() ?: 128).coerceIn(64, 192))
+                    .apply()
+                Toast.makeText(this, "Radio settings saved", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("CANCEL", null)
+            .show()
     }
 
     private fun headphoneCueRow(): LinearLayout {
@@ -1091,6 +1203,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshTrackStatus() {
+        updateAirButton()
         for (i in 0..1) {
             val p = player(i)
             playNextInQueue(i)
