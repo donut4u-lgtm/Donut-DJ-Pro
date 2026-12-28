@@ -515,6 +515,8 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Radio settings saved", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("CANCEL", null)
+            // Stays open until SAVE or CANCEL, even if tapped outside.
+            .setCancelable(false)
             .show()
     }
 
