@@ -128,6 +128,8 @@ class MainActivity : AppCompatActivity() {
     private data class LibraryTrack(val title: String, val artist: String, val uri: Uri) {
         override fun toString(): String = title + "  —  " + artist
     }
+    // Songs waiting to play on each deck (cleared when the app closes).
+    private val trackQueue = Array(2) { ArrayDeque<LibraryTrack>() }
     private val samplePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
             try { contentResolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
@@ -1089,6 +1091,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshTrackStatus() {
         for (i in 0..1) {
             val p = player(i)
+            playNextInQueue(i)
             val track = root.findViewWithTag<TextView>("track_" + i)
             val time = root.findViewWithTag<TextView>("time_" + i)
             val seek = root.findViewWithTag<SeekBar>("seek_" + i)
@@ -1096,8 +1099,9 @@ class MainActivity : AppCompatActivity() {
             val overviewSeek = root.findViewWithTag<SeekBar>("overview_seek_" + i)
             if (track != null && p.mediaItemCount > 0) {
                 val title = p.currentMediaItem?.mediaMetadata?.title
-                if (title != null) track.text = title.toString()
-                overviewTrack?.text = title?.toString() ?: track.text
+                val waiting = if (trackQueue[i].isEmpty()) "" else "[+" + trackQueue[i].size + "] "
+                if (title != null) track.text = waiting + title.toString()
+                overviewTrack?.text = if (title != null) waiting + title.toString() else track.text
             }
             if (time != null) time.text = clock(p.currentPosition) + " / " + clock(p.duration)
             root.findViewWithTag<WaveformView>("waveform_" + i)?.setPlayhead(if (p.duration > 0 && p.duration != androidx.media3.common.C.TIME_UNSET) p.currentPosition.toFloat() / p.duration else 0f)
@@ -1208,6 +1212,24 @@ class MainActivity : AppCompatActivity() {
             loopEnd[index] = end
             loopActive[index] = false
         }
+    }
+
+    // Starts the next queued song only when the current one finished while playing.
+    private fun playNextInQueue(index: Int) {
+        val p = player(index)
+        if (p.playbackState != androidx.media3.common.Player.STATE_ENDED || !p.playWhenReady) return
+        val next = trackQueue[index].removeFirstOrNull() ?: return
+        loadTrack(index, next.uri)
+        p.play()
+    }
+
+    private fun addToQueue(index: Int, tracks: List<LibraryTrack>) {
+        if (tracks.isEmpty()) return
+        trackQueue[index].addAll(tracks)
+        // An empty deck gets the first song right away, ready for PLAY.
+        if (player(index).mediaItemCount == 0) loadTrack(index, trackQueue[index].removeFirst().uri)
+        Toast.makeText(this, "Deck " + (if (index == 0) "A" else "B") + " queue: " +
+            trackQueue[index].size + " waiting", Toast.LENGTH_SHORT).show()
     }
 
     private fun loadTrack(index: Int, uri: Uri) {
@@ -1781,8 +1803,23 @@ class MainActivity : AppCompatActivity() {
         val dialog = android.app.AlertDialog.Builder(this)
             .setTitle(if (deck == 0) "LOAD TO DECK A  •  ${tracks.size} TRACKS" else "LOAD TO DECK B  •  ${tracks.size} TRACKS")
             .setView(content)
+            .setPositiveButton("QUEUE ALL") { _, _ ->
+                // Queues what is listed now, so a search narrows the selection.
+                val shown = ArrayList<LibraryTrack>()
+                for (i in 0 until adapter.count) adapter.getItem(i)?.let { shown.add(it) }
+                addToQueue(deck, shown)
+            }
+            .setNeutralButton("CLEAR QUEUE") { _, _ ->
+                trackQueue[deck].clear()
+                Toast.makeText(this, "Queue cleared", Toast.LENGTH_SHORT).show()
+            }
             .setNegativeButton("CANCEL", null)
             .create()
+        // Long-press a song to add it to the queue; the list stays open.
+        list.setOnItemLongClickListener { _, _, position, _ ->
+            adapter.getItem(position)?.let { addToQueue(deck, listOf(it)) }
+            true
+        }
         list.setOnItemClickListener { _, _, position, _ ->
             val chosenTrack = adapter.getItem(position)
             if (chosenTrack != null) {
