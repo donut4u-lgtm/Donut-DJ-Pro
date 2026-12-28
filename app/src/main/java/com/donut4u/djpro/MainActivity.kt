@@ -151,6 +151,7 @@ class MainActivity : AppCompatActivity() {
             val sample = ensureSamplePlayer(sampleTarget)
             sample.setMediaItem(MediaItem.fromUri(it))
             sample.prepare()
+            root.findViewWithTag<Button>("pad_play_" + sampleTarget)?.text = padLabel(sampleTarget)
         }
     }
     private val handler = Handler(Looper.getMainLooper())
@@ -2173,18 +2174,25 @@ class MainActivity : AppCompatActivity() {
                     sampleTarget = padIndex
                     samplePicker.launch(arrayOf("audio/*"))
                 })
-                pad.addView(djButton("▶ PAD " + (padIndex + 1), accent) {
+                pad.addView(djButton(padLabel(padIndex), accent) {
                     val sample = try { ensureSamplePlayer(padIndex) } catch (_: Exception) { null }
                     if (sample != null && sample.mediaItemCount > 0) {
                         sample.seekTo(0)
                         sample.play()
                     } else {
-                        Toast.makeText(this, "Load a sample first", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Sound is not ready", Toast.LENGTH_SHORT).show()
                     }
-                })
+                }.apply { tag = "pad_play_" + padIndex })
                 pad.addView(djButton("STOP", Color.LTGRAY) {
                     samplePlayers[padIndex]?.pause()
                     samplePlayers[padIndex]?.seekTo(0)
+                })
+                // Removes your own file and brings back the built-in effect.
+                pad.addView(djButton("RESET", Color.LTGRAY) {
+                    samplePrefs().edit().remove("pad_" + padIndex).apply()
+                    samplePlayers[padIndex]?.pause()
+                    samplePlayers[padIndex]?.clearMediaItems()
+                    root.findViewWithTag<Button>("pad_play_" + padIndex)?.text = padLabel(padIndex)
                 })
                 row.addView(pad, LinearLayout.LayoutParams(0, -2, 1f).apply {
                     if (column > 0) leftMargin = dp(3)
@@ -2193,6 +2201,11 @@ class MainActivity : AppCompatActivity() {
             target.addView(row)
         }
     }
+
+    private fun samplePrefs() = getSharedPreferences("donut_dj_sampler_memory", MODE_PRIVATE)
+
+    private fun padLabel(index: Int): String =
+        if (samplePrefs().contains("pad_" + index)) "▶ PAD " + (index + 1) else "▶ " + DjSounds.names[index]
 
     private fun beatgridOffsetLabel(index: Int): String =
         "BEATGRID OFFSET: " + (if (beatgridOffsetMs[index] > 0L) "+" else "") + beatgridOffsetMs[index] + " ms"
@@ -2579,6 +2592,11 @@ class MainActivity : AppCompatActivity() {
                         .edit().remove("pad_" + index).apply()
                 }
             }
+        }
+        // No file of your own on this pad: use the built-in DJ effect.
+        if (sample.mediaItemCount == 0) {
+            sample.setMediaItem(MediaItem.fromUri(Uri.fromFile(DjSounds.file(this, index))))
+            sample.prepare()
         }
         return sample
     }
