@@ -57,10 +57,8 @@ class BroadcastService : Service() {
         /** Mic volume (1.5 is normal) and voice effect: 0 none, 1 echo, 2 reverb. */
         @Volatile var micGain = 1.5f
         @Volatile var micEffect = 0
-        /** When this broadcast first connected, and the listeners (-1 = unknown). */
+        /** When this broadcast first connected. */
         @Volatile var onAirSince = 0L
-            private set
-        @Volatile var listeners = -1
             private set
     }
 
@@ -152,9 +150,7 @@ class BroadcastService : Service() {
             record.startRecording()
             connected = true
             onAirSince = SystemClock.elapsedRealtime()
-            listeners = -1
             thread(name = "DonutRadioTitle") { sendTitles() }
-            thread(name = "DonutRadioListeners") { countListeners() }
             show("You are ON AIR")
             getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, notification("ON AIR"))
@@ -265,62 +261,6 @@ class BroadcastService : Service() {
                 }
                 voice[i] = out.coerceIn(-32768f, 32767f).toInt().toShort()
             }
-        }
-    }
-
-    // Asks the server how many people are listening, every 15 seconds.
-    private fun countListeners() {
-        while (running) {
-            if (connected) listeners = try { readListeners() } catch (_: Exception) { -1 }
-            var waited = 0
-            while (running && waited < 150) {
-                try { Thread.sleep(100) } catch (_: InterruptedException) { return }
-                waited++
-            }
-        }
-    }
-
-    private fun readListeners(): Int {
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        if (prefs.getInt("type", 0) == 1) {
-            val password = prefs.getString("password", "").orEmpty()
-            val sid = password.substringAfterLast(":#", "1").toIntOrNull() ?: 1
-            val modern = fetch("/stats?sid=" + sid + "&json=1")
-            Regex("\"currentlisteners\"\\s*:\\s*(\\d+)").find(modern)
-                ?.let { return it.groupValues[1].toInt() }
-            // Older Shoutcast: "listeners,status,peak,…" inside the page body.
-            return Regex("<body>(\\d+),", RegexOption.IGNORE_CASE).find(fetch("/7.html"))
-                ?.groupValues?.get(1)?.toInt() ?: -1
-        }
-        val reply = fetch("/status-json.xsl")
-        val stats = org.json.JSONObject(reply.substring(reply.indexOf('{'))).getJSONObject("icestats")
-        val sources = stats.optJSONArray("source")
-            ?: org.json.JSONArray().apply { stats.optJSONObject("source")?.let { put(it) } }
-        val mount = "/" + prefs.getString("mount", "").orEmpty().trim().trimStart('/')
-        for (i in 0 until sources.length()) {
-            val source = sources.getJSONObject(i)
-            if (source.optString("listenurl").endsWith(mount)) return source.optInt("listeners", -1)
-        }
-        return -1
-    }
-
-    private fun fetch(path: String): String {
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        val host = prefs.getString("host", "").orEmpty()
-        return Socket().use { connection ->
-            connection.connect(InetSocketAddress(host, prefs.getInt("port", 8000)), 6000)
-            connection.soTimeout = 6000
-            connection.getOutputStream().write(("GET " + path + " HTTP/1.0\r\nHost: " + host +
-                "\r\nUser-Agent: Mozilla/5.0 DonutDJPro\r\n\r\n").toByteArray())
-            val input = connection.getInputStream()
-            val bytes = java.io.ByteArrayOutputStream()
-            val chunk = ByteArray(4096)
-            while (bytes.size() < 200000) {
-                val count = input.read(chunk)
-                if (count < 0) break
-                bytes.write(chunk, 0, count)
-            }
-            bytes.toString("UTF-8")
         }
     }
 
