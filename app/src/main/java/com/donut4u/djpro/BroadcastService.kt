@@ -50,7 +50,7 @@ class BroadcastService : Service() {
             private set
         /** "Singer - Title" of the song listeners hear; set by the DJ screen. */
         @Volatile var nowPlaying = ""
-        /** True while the DJ is talking; the music is lowered under the voice. */
+        /** True while the DJ is talking; the DJ screen lowers the music. */
         @Volatile var micOn = false
     }
 
@@ -122,7 +122,6 @@ class BroadcastService : Service() {
         var encoder: MediaCodec? = null
         var message = "Off air"
         var mic: AudioRecord? = null
-        var musicLevel = 1f
         val voice = ShortArray(1024)
         try {
             val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -169,18 +168,14 @@ class BroadcastService : Service() {
                     mic = null
                 }
                 val spoken = mic?.read(voice, 0, count / 4, AudioRecord.READ_NON_BLOCKING) ?: 0
-                val target = if (mic != null) 0.3f else 1f
-                if (mic != null || musicLevel < 1f) {
+                if (mic != null) {
                     var frame = 0
                     while (frame * 4 + 3 < count) {
-                        // The music fades down and up smoothly.
-                        musicLevel += (target - musicLevel) * 0.0005f
-                        if (target == 1f && musicLevel > 0.999f) musicLevel = 1f
                         val talk = if (frame < spoken) voice[frame] * 1.5f else 0f
                         for (side in 0..1) {
                             val at = frame * 4 + side * 2
                             val music = ((pcm[at].toInt() and 0xFF) or (pcm[at + 1].toInt() shl 8)).toShort()
-                            val mixed = (music * musicLevel + talk).toInt().coerceIn(-32768, 32767)
+                            val mixed = (music + talk).toInt().coerceIn(-32768, 32767)
                             pcm[at] = mixed.toByte()
                             pcm[at + 1] = (mixed shr 8).toByte()
                         }
