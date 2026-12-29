@@ -135,11 +135,11 @@ class MainActivity : AppCompatActivity() {
     private val virtualizerEnabled = BooleanArray(2)
     private val audioEffectListeners = arrayOfNulls<androidx.media3.common.Player.Listener>(2)
     private val reverbPresetIndex = IntArray(2) { -1 }
-    private val samplePlayers = arrayOfNulls<ExoPlayer>(8)
+    private val samplePlayers = arrayOfNulls<ExoPlayer>(16)
     private var sampleTarget = 0
     private var pendingLibraryDeck = 0
     private data class LibraryTrack(val title: String, val artist: String, val uri: Uri,
-                                    val fingerprint: String) {
+                                    val fingerprint: String, val folder: String = "") {
         override fun toString(): String = title + "  —  " + artist
     }
     // Songs waiting to play on each deck (cleared when the app closes).
@@ -458,7 +458,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var talkLowered = false
+
     private fun updateAirButton() {
+        // Also restores the music if the broadcast ends while the mic is on.
+        if (talkLowered != BroadcastService.micOn) {
+            talkLowered = BroadcastService.micOn
+            applyVolumes()
+        }
         val label = when {
             BroadcastService.connected -> "🔴 ON AIR • STOP"
             BroadcastService.active -> "CONNECTING…"
@@ -1590,7 +1597,8 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("equal_power", equalPowerCrossfade)
             .apply()
         val x = crossfader.progress / 100.0
-        val m = master.progress / 100f
+        // While the DJ talks, the music drops on the phone and on the radio.
+        val m = master.progress / 100f * (if (BroadcastService.micOn) 0.25f else 1f)
         val ga = (gainA?.progress ?: 100) / 100f
         val gb = (gainB?.progress ?: 100) / 100f
         val fadeA: Float
@@ -1976,7 +1984,9 @@ class MainActivity : AppCompatActivity() {
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.SIZE,
-            MediaStore.Audio.Media.DURATION
+            MediaStore.Audio.Media.DURATION,
+            // Where the file is kept: a relative folder on new phones, a full path on old ones.
+            if (Build.VERSION.SDK_INT >= 29) "relative_path" else "_data"
         )
         try {
             contentResolver.query(
@@ -1991,7 +2001,11 @@ class MainActivity : AppCompatActivity() {
                 val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                 val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
                 val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val folderColumn = cursor.getColumnIndexOrThrow(projection.last())
                 while (cursor.moveToNext()) {
+                    val where = cursor.getString(folderColumn).orEmpty()
+                    val folder = if (Build.VERSION.SDK_INT >= 29) where.trimEnd('/')
+                        else where.substringBeforeLast('/').removePrefix("/storage/emulated/0/")
                     val id = cursor.getLong(idColumn)
                     val title = cursor.getString(titleColumn) ?: "Unknown track"
                     val artist = cursor.getString(artistColumn) ?: "Unknown artist"
@@ -2001,7 +2015,7 @@ class MainActivity : AppCompatActivity() {
                         else "id:" + id
                     tracks.add(LibraryTrack(title, artist,
                         ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id),
-                        fingerprint))
+                        fingerprint, folder))
                 }
             }
         } catch (_: Exception) {
@@ -2027,8 +2041,14 @@ class MainActivity : AppCompatActivity() {
         val onOtherDeck = songsOn(1 - deck)
         fun taken(track: LibraryTrack) =
             track.fingerprint in onThisDeck || track.fingerprint in onOtherDeck
+        // Songs of the chosen folder (and its subfolders); "" means the whole phone.
+        val libraryPrefs = getSharedPreferences("donut_dj_library", MODE_PRIVATE)
+        var chosen = libraryPrefs.getString("folder", "").orEmpty()
+        fun inFolder(track: LibraryTrack, folder: String) =
+            folder.isEmpty() || track.folder == folder || track.folder.startsWith(folder + "/")
+        if (tracks.none { inFolder(it, chosen) }) chosen = ""
         // Each song is listed once, even if the phone holds several copies.
-        val unique = tracks.distinctBy { it.fingerprint }
+        var unique = tracks.filter { inFolder(it, chosen) }.distinctBy { it.fingerprint }
         val shown = ArrayList(unique)
         val selected = LinkedHashMap<String, LibraryTrack>()
         val deckName = if (deck == 0) "A" else "B"
@@ -2052,9 +2072,12 @@ class MainActivity : AppCompatActivity() {
                 return row
             }
         }
-        val count = TextView(this).apply { text = "0 selected"; textSize = 13f }
+        val count = TextView(this).apply { textSize = 13f }
+        fun describe() = "" + selected.size + " selected  •  " + unique.size + " songs in " +
+            (if (chosen.isEmpty()) "ALL PHONE" else chosen)
+        count.text = describe()
         fun redraw() {
-            count.text = "" + selected.size + " selected"
+            count.text = describe()
             adapter.notifyDataSetChanged()
         }
         // Ticks the next free songs from the top of the list.
@@ -2082,6 +2105,27 @@ class MainActivity : AppCompatActivity() {
         }
         val list = ListView(this).apply { isFastScrollEnabled = true }
         list.adapter = adapter
+        addButton("📁 FOLDER") {
+            val folders = tracks.map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
+            val labels = ArrayList<String>()
+            labels.add("ALL PHONE (every song)")
+            folders.forEach { folder ->
+                labels.add(folder + "  (" + tracks.count { inFolder(it, folder) } + ")")
+            }
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Choose a music folder")
+                .setItems(labels.toTypedArray()) { _, which ->
+                    chosen = if (which == 0) "" else folders[which - 1]
+                    libraryPrefs.edit().putString("folder", chosen).apply()
+                    unique = tracks.filter { inFolder(it, chosen) }.distinctBy { it.fingerprint }
+                    selected.clear()
+                    search.setText("")
+                    shown.clear()
+                    shown.addAll(unique)
+                    redraw()
+                }
+                .show()
+        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(6), dp(12), dp(4))
@@ -2093,7 +2137,7 @@ class MainActivity : AppCompatActivity() {
                 (resources.displayMetrics.heightPixels * 0.38f).toInt()))
         }
         val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle("DECK " + deckName + "  •  " + unique.size + " SONGS")
+            .setTitle("DECK " + deckName + " MUSIC")
             .setView(content)
             .setPositiveButton("ADD") { _, _ -> addToQueue(deck, selected.values.toList()) }
             .setNeutralButton("CLEAR QUEUE") { _, _ ->
@@ -2136,7 +2180,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addSamplerSection(target: LinearLayout) {
-        target.addView(sectionTitle("8-PAD PERFORMANCE SAMPLER"))
+        target.addView(sectionTitle("16-PAD PERFORMANCE SAMPLER"))
         val samplerVolumeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2167,7 +2211,7 @@ class MainActivity : AppCompatActivity() {
             })
         }, LinearLayout.LayoutParams(0, dp(34), 1f))
         target.addView(samplerVolumeRow)
-        for (rowIndex in 0..1) {
+        for (rowIndex in 0..3) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (column in 0..3) {
                 val padIndex = rowIndex * 4 + column
