@@ -46,6 +46,12 @@ class MainActivity : AppCompatActivity() {
     private var radioRequested = false
     private var airButton: Button? = null
     private var talkButton: Button? = null
+    // Auto DJ: fades to the other deck near the end of each song.
+    private var autoDj = false
+    private var autoDjButton: Button? = null
+    private var fadeStartedAt = 0L
+    private var fadeFrom = 0
+    private var fadeTo = 0
     private val recordAudioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) requestMixCaptureConsent()
         else Toast.makeText(this, "Audio recording permission is required to capture the live mix", Toast.LENGTH_LONG).show()
@@ -435,6 +441,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         mixer.addView(talkButton, LinearLayout.LayoutParams(-1, dp(36)))
+        autoDjButton = djButton(if (autoDj) "AUTO DJ: ON" else "AUTO DJ: OFF", Color.rgb(151, 125, 255)) {
+            setAutoDj(!autoDj)
+        }
+        mixer.addView(autoDjButton, LinearLayout.LayoutParams(-1, dp(36)))
         return mixer
     }
 
@@ -474,6 +484,56 @@ class MainActivity : AppCompatActivity() {
         airButton?.let { if (it.text.toString() != label) it.text = label }
         val talk = if (BroadcastService.micOn) "🔴 MIC LIVE • TAP TO MUTE" else "🎤 TALK"
         talkButton?.let { if (it.text.toString() != talk) it.text = talk }
+    }
+
+    private fun setAutoDj(on: Boolean) {
+        autoDj = on
+        fadeStartedAt = 0L
+        autoDjButton?.text = if (on) "AUTO DJ: ON" else "AUTO DJ: OFF"
+        if (!on) return
+        // With one deck playing, move the crossfader fully to it.
+        if (deckA.isPlaying != deckB.isPlaying) {
+            crossfader.progress = if (deckA.isPlaying) 0 else 100
+            applyVolumes()
+        }
+        Toast.makeText(this, "Load songs on both decks and press play on one",
+            Toast.LENGTH_LONG).show()
+    }
+
+    private fun updateAutoDj() {
+        if (!autoDj) return
+        val length = 8000L
+        if (fadeStartedAt != 0L) {
+            val part = ((android.os.SystemClock.elapsedRealtime() - fadeStartedAt).toFloat() / length)
+                .coerceIn(0f, 1f)
+            val position = (fadeFrom + (fadeTo - fadeFrom) * part).toInt()
+            if (crossfader.progress != position) {
+                crossfader.progress = position
+                applyVolumes()
+            }
+            if (part >= 1f) {
+                fadeStartedAt = 0L
+                // The faded-out deck stops and gets its next song ready.
+                val old = if (fadeTo == 100) 0 else 1
+                player(old).pause()
+            }
+            return
+        }
+        for (i in 0..1) {
+            val current = player(i)
+            val next = player(1 - i)
+            val total = current.duration
+            if (!current.isPlaying || next.isPlaying || total < 20000L) continue
+            val left = ((total - current.currentPosition) / current.playbackParameters.speed).toLong()
+            // The other deck needs a song that has not finished.
+            if (left > length || next.mediaItemCount == 0 || next.playerError != null ||
+                next.playbackState == androidx.media3.common.Player.STATE_ENDED) continue
+            fadeFrom = crossfader.progress
+            fadeTo = if (i == 0) 100 else 0
+            fadeStartedAt = android.os.SystemClock.elapsedRealtime()
+            next.play()
+            return
+        }
     }
 
     // Picks the playing deck that listeners hear loudest.
@@ -1242,6 +1302,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshTrackStatus() {
         updateAirButton()
+        updateAutoDj()
         updateNowPlaying()
         for (i in 0..1) {
             val p = player(i)
@@ -1435,7 +1496,9 @@ class MainActivity : AppCompatActivity() {
         val next = trackQueue[index].removeFirstOrNull() ?: return
         loadTrack(index, next.uri)
         // A skipped file keeps the deck paused or playing, as it was.
-        if (finished) p.play()
+        // With Auto DJ the next song waits its turn while the other deck plays.
+        if (autoDj && player(1 - index).isPlaying) p.pause()
+        else if (finished) p.play()
     }
 
     private fun addToQueue(index: Int, tracks: List<LibraryTrack>) {
