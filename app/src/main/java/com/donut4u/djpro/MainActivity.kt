@@ -52,6 +52,27 @@ class MainActivity : AppCompatActivity() {
     private var fadeStartedAt = 0L
     private var fadeFrom = 0
     private var fadeTo = 0
+    // Music level while talking, in percent.
+    private var talkMusicPercent = 25
+    private var micFxButton: Button? = null
+    private var airInfo: TextView? = null
+    // Station ID: a jingle played after every few songs.
+    private var stationPlayer: ExoPlayer? = null
+    private var stationPlaying = false
+    private var songsSinceId = 0
+    private var lastCountedSong: String? = null
+    private var stationButton: Button? = null
+    private val stationPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        it?.let { uri ->
+            keepAccess(uri)
+            extraPrefs().edit().putString("station_uri", uri.toString()).apply()
+            if (extraPrefs().getInt("station_every", 0) == 0) {
+                extraPrefs().edit().putInt("station_every", 3).apply()
+            }
+            stationPlayer?.clearMediaItems()
+            updateStationButton()
+        }
+    }
     private val recordAudioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) requestMixCaptureConsent()
         else Toast.makeText(this, "Audio recording permission is required to capture the live mix", Toast.LENGTH_LONG).show()
@@ -237,10 +258,16 @@ class MainActivity : AppCompatActivity() {
         decksPage.addView(deckPanel(0), LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = dp(3) })
         // Middle column: the mixer, with the app name pinned at the bottom.
         val middle = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        middle.addView(ScrollView(this).apply {
+        val mixerScroll = ScrollView(this).apply {
             isFillViewport = true
             addView(buildCenterMixer())
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        // A wide top-to-bottom slider moves the mixer without swiping over its controls.
+        val mixerArea = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        mixerArea.addView(mixerScroll, LinearLayout.LayoutParams(0, -1, 1f))
+        mixerArea.addView(scrollSlider(mixerScroll),
+            LinearLayout.LayoutParams(dp(30), -1).apply { leftMargin = dp(3) })
+        middle.addView(mixerArea, LinearLayout.LayoutParams(-1, 0, 1f))
         middle.addView(TextView(this).apply {
             text = android.text.SpannableString("DONUT DJ PRO").apply {
                 setSpan(android.text.style.ForegroundColorSpan(Color.rgb(0, 245, 210)), 6, length, 0)
@@ -445,6 +472,43 @@ class MainActivity : AppCompatActivity() {
             setAutoDj(!autoDj)
         }
         mixer.addView(autoDjButton, LinearLayout.LayoutParams(-1, dp(36)))
+        airInfo = TextView(this).apply {
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(255, 190, 70))
+            text = "OFF AIR"
+        }
+        mixer.addView(airInfo, LinearLayout.LayoutParams(-1, -2))
+        fun levelBar(limit: Int, key: String, start: Int, changed: (Int) -> Unit) = SeekBar(this).apply {
+            max = limit
+            progress = extraPrefs().getInt(key, start).coerceIn(0, limit)
+            changed(progress)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    changed(value)
+                    if (fromUser) extraPrefs().edit().putInt(key, value).apply()
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }
+        sliderRow("MIC VOL", levelBar(200, "mic_volume", 100) { BroadcastService.micGain = it * 0.015f })
+        sliderRow("TALK MUSIC", levelBar(100, "talk_music", 25) {
+            talkMusicPercent = it
+            if (BroadcastService.micOn) applyVolumes()
+        })
+        BroadcastService.micEffect = extraPrefs().getInt("mic_effect", 0)
+        micFxButton = djButton(micFxLabel(), Color.rgb(0, 245, 210)) {
+            BroadcastService.micEffect = (BroadcastService.micEffect + 1) % 3
+            extraPrefs().edit().putInt("mic_effect", BroadcastService.micEffect).apply()
+            micFxButton?.text = micFxLabel()
+        }
+        mixer.addView(micFxButton, LinearLayout.LayoutParams(-1, dp(36)))
+        stationButton = djButton("STATION ID", Color.rgb(255, 75, 180)) { showStationMenu() }
+        mixer.addView(stationButton, LinearLayout.LayoutParams(-1, dp(36)))
+        updateStationButton()
+        mixer.addView(djButton("💾 PLAYLISTS", Color.WHITE) { showPlaylists() },
+            LinearLayout.LayoutParams(-1, dp(36)))
         return mixer
     }
 
@@ -547,6 +611,7 @@ class MainActivity : AppCompatActivity() {
         val info = player(deck).currentMediaItem?.mediaMetadata ?: return
         val title = info.title?.toString() ?: return
         val singer = info.artist?.toString()
+        countSong(loadedTrackUris[deck])
         BroadcastService.nowPlaying =
             if (singer.isNullOrBlank() || singer == "Unknown artist" || singer == "<unknown>") title
             else singer + " - " + title
@@ -1302,6 +1367,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshTrackStatus() {
         updateAirButton()
+        updateAirInfo()
+        updateStationId()
         updateAutoDj()
         updateNowPlaying()
         for (i in 0..1) {
@@ -1661,7 +1728,9 @@ class MainActivity : AppCompatActivity() {
             .apply()
         val x = crossfader.progress / 100.0
         // While the DJ talks, the music drops on the phone and on the radio.
-        val m = master.progress / 100f * (if (BroadcastService.micOn) 0.25f else 1f)
+        var m = master.progress / 100f
+        if (BroadcastService.micOn) m *= talkMusicPercent / 100f
+        else if (stationPlaying) m *= 0.3f
         val ga = (gainA?.progress ?: 100) / 100f
         val gb = (gainB?.progress ?: 100) / 100f
         val fadeA: Float
@@ -2318,6 +2387,216 @@ class MainActivity : AppCompatActivity() {
                 })
             }
             target.addView(row)
+        }
+    }
+
+    private fun scrollSlider(target: ScrollView): View {
+        val slider = object : View(this) {
+            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+            private fun maxScroll(): Int =
+                ((target.getChildAt(0)?.height ?: 0) - target.height).coerceAtLeast(0)
+
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                val round = width / 2f
+                paint.color = Color.rgb(35, 42, 70)
+                canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), round, round, paint)
+                val thumb = dp(56).toFloat().coerceAtMost(height.toFloat())
+                val max = maxScroll()
+                val top = if (max == 0) 0f else (height - thumb) * target.scrollY / max
+                paint.color = Color.rgb(0, 220, 255)
+                canvas.drawRoundRect(0f, top, width.toFloat(), top + thumb, round, round, paint)
+            }
+
+            override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                val thumb = dp(56).toFloat()
+                val range = (height - thumb).coerceAtLeast(1f)
+                val part = ((event.y - thumb / 2f) / range).coerceIn(0f, 1f)
+                target.scrollTo(0, (part * maxScroll()).toInt())
+                invalidate()
+                return true
+            }
+        }
+        // Keeps the thumb in step when the mixer is swiped directly.
+        target.viewTreeObserver.addOnScrollChangedListener { slider.invalidate() }
+        return slider
+    }
+
+    private fun extraPrefs() = getSharedPreferences("donut_dj_extras", MODE_PRIVATE)
+
+    private fun micFxLabel() = "MIC FX: " + arrayOf("OFF", "ECHO", "REVERB")[BroadcastService.micEffect.coerceIn(0, 2)]
+
+    private fun updateAirInfo() {
+        val label = if (!BroadcastService.connected) {
+            if (BroadcastService.active) "NOT CONNECTED" else "OFF AIR"
+        } else {
+            val seconds = (android.os.SystemClock.elapsedRealtime() - BroadcastService.onAirSince) / 1000L
+            val time = String.format(java.util.Locale.US, "%d:%02d:%02d",
+                seconds / 3600L, seconds / 60L % 60L, seconds % 60L)
+            val people = BroadcastService.listeners
+            "ON AIR " + time + "  •  👂 " + (if (people < 0) "–" else people.toString())
+        }
+        airInfo?.let { if (it.text.toString() != label) it.text = label }
+    }
+
+    // Counts each new song that listeners hear.
+    private fun countSong(song: String?) {
+        if (song == null || song == lastCountedSong) return
+        val first = lastCountedSong == null
+        lastCountedSong = song
+        val every = extraPrefs().getInt("station_every", 0)
+        if (first || every == 0) return
+        songsSinceId++
+        if (songsSinceId >= every) playStationId()
+    }
+
+    private fun playStationId() {
+        val saved = extraPrefs().getString("station_uri", null) ?: return
+        songsSinceId = 0
+        try {
+            val jingle = stationPlayer ?: createRoutedPlayer(DeckFxAudioProcessor()).also { stationPlayer = it }
+            if (jingle.mediaItemCount == 0) {
+                jingle.setMediaItem(MediaItem.fromUri(Uri.parse(saved)))
+            }
+            jingle.prepare()
+            jingle.seekTo(0)
+            jingle.play()
+            stationPlaying = true
+            applyVolumes()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Station ID file cannot play", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Brings the music back up when the jingle is over.
+    private fun updateStationId() {
+        if (!stationPlaying) return
+        val jingle = stationPlayer
+        if (jingle == null || jingle.playerError != null || !jingle.playWhenReady ||
+            jingle.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+            stationPlaying = false
+            applyVolumes()
+        }
+    }
+
+    private fun updateStationButton() {
+        val every = extraPrefs().getInt("station_every", 0)
+        stationButton?.text = if (every == 0) "STATION ID: OFF" else "STATION ID: EVERY " + every
+    }
+
+    private fun showStationMenu() {
+        val choices = arrayOf("Choose jingle file", "Play now", "Off",
+            "Every 2 songs", "Every 3 songs", "Every 5 songs", "Every 10 songs")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Station ID")
+            .setItems(choices) { _, which ->
+                when (which) {
+                    0 -> stationPicker.launch(arrayOf("audio/*"))
+                    1 -> if (extraPrefs().contains("station_uri")) playStationId()
+                        else stationPicker.launch(arrayOf("audio/*"))
+                    else -> {
+                        extraPrefs().edit().putInt("station_every", intArrayOf(0, 2, 3, 5, 10)[which - 2]).apply()
+                        songsSinceId = 0
+                        updateStationButton()
+                        if (which > 2 && !extraPrefs().contains("station_uri")) {
+                            stationPicker.launch(arrayOf("audio/*"))
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun playlistPrefs() = getSharedPreferences("donut_dj_playlists", MODE_PRIVATE)
+
+    private fun showPlaylists() {
+        val names = playlistPrefs().all.keys.sorted()
+        val choices = arrayOf("＋ SAVE current songs as a playlist") + names.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Playlists")
+            .setItems(choices) { _, which ->
+                if (which == 0) savePlaylist() else openPlaylist(names[which - 1])
+            }
+            .show()
+    }
+
+    private fun savePlaylist() {
+        val box = EditText(this).apply {
+            hint = "Name, e.g. Love Songs"
+            setSingleLine(true)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Save playlist")
+            .setView(box)
+            .setPositiveButton("SAVE") { _, _ ->
+                val name = box.text.toString().trim()
+                val decks = org.json.JSONArray()
+                var total = 0
+                for (i in 0..1) {
+                    val songs = org.json.JSONArray()
+                    fun add(title: String, artist: String, uri: String, fingerprint: String) {
+                        songs.put(org.json.JSONObject().put("title", title).put("artist", artist)
+                            .put("uri", uri).put("fingerprint", fingerprint))
+                        total++
+                    }
+                    // The song on the deck comes first, then the waiting ones.
+                    val current = loadedTrackUris[i]
+                    if (current != null && player(i).mediaItemCount > 0) {
+                        val info = player(i).currentMediaItem?.mediaMetadata
+                        add(info?.title?.toString() ?: "Song", info?.artist?.toString() ?: "",
+                            current, "uri:" + current)
+                    }
+                    trackQueue[i].forEach { add(it.title, it.artist, it.uri.toString(), it.fingerprint) }
+                    decks.put(songs)
+                }
+                val message = if (name.isEmpty() || total == 0) "Type a name and load some songs first"
+                    else {
+                        playlistPrefs().edit().putString(name, decks.toString()).apply()
+                        "Saved " + total + " songs"
+                    }
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("CANCEL", null)
+            .show()
+    }
+
+    private fun openPlaylist(name: String) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(name)
+            .setMessage("LOAD replaces the waiting songs on both decks. A deck that is playing is not interrupted.")
+            .setPositiveButton("LOAD") { _, _ -> loadPlaylist(name) }
+            .setNeutralButton("DELETE") { _, _ -> playlistPrefs().edit().remove(name).apply() }
+            .setNegativeButton("CANCEL", null)
+            .show()
+    }
+
+    private fun loadPlaylist(name: String) {
+        try {
+            val decks = org.json.JSONArray(playlistPrefs().getString(name, "[]") ?: "[]")
+            for (i in 0..1) {
+                val songs = decks.getJSONArray(i)
+                trackQueue[i].clear()
+                for (n in 0 until songs.length()) {
+                    val song = songs.getJSONObject(n)
+                    trackQueue[i].add(LibraryTrack(song.getString("title"), song.getString("artist"),
+                        Uri.parse(song.getString("uri")), song.getString("fingerprint")))
+                }
+                if (player(i).isPlaying) continue
+                while (trackQueue[i].isNotEmpty()) {
+                    val next = trackQueue[i].removeFirst()
+                    if (canOpen(next.uri)) {
+                        player(i).pause()
+                        loadTrack(i, next.uri)
+                        break
+                    }
+                }
+            }
+            saveSession()
+            Toast.makeText(this, "Playlist loaded", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Cannot open this playlist", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -3136,6 +3415,7 @@ class MainActivity : AppCompatActivity() {
         deckA.release()
         deckB.release()
         samplePlayers.forEach { it?.release() }
+        stationPlayer?.release()
         audioEffectSessionIds[0] = -1
         audioEffectSessionIds[1] = -1
         eq.forEach { try { it?.release() } catch (_: Exception) {} }
