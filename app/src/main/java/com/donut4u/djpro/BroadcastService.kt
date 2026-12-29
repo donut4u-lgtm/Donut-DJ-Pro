@@ -54,6 +54,14 @@ class BroadcastService : Service() {
         @Volatile var nowPlaying = ""
         /** True while the DJ is talking; the DJ screen lowers the music. */
         @Volatile var micOn = false
+        /** Mic volume (1.5 is normal) and voice effect: 0 none, 1 echo, 2 reverb. */
+        @Volatile var micGain = 1.5f
+        @Volatile var micEffect = 0
+        /** When this broadcast first connected, and the listeners (-1 = unknown). */
+        @Volatile var onAirSince = 0L
+            private set
+        @Volatile var listeners = -1
+            private set
     }
 
     @Volatile private var running = false
@@ -128,6 +136,7 @@ class BroadcastService : Service() {
         var message = "Off air"
         var mic: AudioRecord? = null
         val voice = ShortArray(1024)
+        val effects = VoiceEffects()
         try {
             val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
             val bitrate = prefs.getInt("bitrate", 128)
@@ -142,7 +151,10 @@ class BroadcastService : Service() {
             codec.start()
             record.startRecording()
             connected = true
+            onAirSince = SystemClock.elapsedRealtime()
+            listeners = -1
             thread(name = "DonutRadioTitle") { sendTitles() }
+            thread(name = "DonutRadioListeners") { countListeners() }
             show("You are ON AIR")
             getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, notification("ON AIR"))
@@ -185,9 +197,10 @@ class BroadcastService : Service() {
                 }
                 val spoken = mic?.read(voice, 0, count / 4, AudioRecord.READ_NON_BLOCKING) ?: 0
                 if (mic != null) {
+                    effects.apply(voice, spoken, micEffect)
                     var frame = 0
                     while (frame * 4 + 3 < count) {
-                        val talk = if (frame < spoken) voice[frame] * 1.5f else 0f
+                        val talk = if (frame < spoken) voice[frame] * micGain else 0f
                         for (side in 0..1) {
                             val at = frame * 4 + side * 2
                             val music = ((pcm[at].toInt() and 0xFF) or (pcm[at + 1].toInt() shl 8)).toShort()
@@ -220,6 +233,94 @@ class BroadcastService : Service() {
             try { encoder?.stop() } catch (_: Exception) {}
             try { encoder?.release() } catch (_: Exception) {}
             Handler(Looper.getMainLooper()).post { finish(message) }
+        }
+    }
+
+    /** Echo and room reverb for the voice, made from short delay lines. */
+    private class VoiceEffects {
+        private val echo = FloatArray(SAMPLE_RATE * 28 / 100)
+        private val rooms = arrayOf(FloatArray(1557), FloatArray(2111), FloatArray(2693), FloatArray(3307))
+        private var echoAt = 0
+        private val roomAt = IntArray(4)
+
+        fun apply(voice: ShortArray, count: Int, effect: Int) {
+            if (effect == 0) return
+            for (i in 0 until count) {
+                val dry = voice[i].toFloat()
+                var out = dry
+                if (effect == 1) {
+                    val late = echo[echoAt]
+                    echo[echoAt] = dry + late * 0.4f
+                    echoAt = (echoAt + 1) % echo.size
+                    out = dry + late * 0.6f
+                } else {
+                    var tail = 0f
+                    for (r in 0..3) {
+                        val late = rooms[r][roomAt[r]]
+                        rooms[r][roomAt[r]] = dry + late * 0.7f
+                        roomAt[r] = (roomAt[r] + 1) % rooms[r].size
+                        tail += late
+                    }
+                    out = dry * 0.85f + tail * 0.12f
+                }
+                voice[i] = out.coerceIn(-32768f, 32767f).toInt().toShort()
+            }
+        }
+    }
+
+    // Asks the server how many people are listening, every 15 seconds.
+    private fun countListeners() {
+        while (running) {
+            if (connected) listeners = try { readListeners() } catch (_: Exception) { -1 }
+            var waited = 0
+            while (running && waited < 150) {
+                try { Thread.sleep(100) } catch (_: InterruptedException) { return }
+                waited++
+            }
+        }
+    }
+
+    private fun readListeners(): Int {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (prefs.getInt("type", 0) == 1) {
+            val password = prefs.getString("password", "").orEmpty()
+            val sid = password.substringAfterLast(":#", "1").toIntOrNull() ?: 1
+            val modern = fetch("/stats?sid=" + sid + "&json=1")
+            Regex("\"currentlisteners\"\\s*:\\s*(\\d+)").find(modern)
+                ?.let { return it.groupValues[1].toInt() }
+            // Older Shoutcast: "listeners,status,peak,…" inside the page body.
+            return Regex("<body>(\\d+),", RegexOption.IGNORE_CASE).find(fetch("/7.html"))
+                ?.groupValues?.get(1)?.toInt() ?: -1
+        }
+        val reply = fetch("/status-json.xsl")
+        val stats = org.json.JSONObject(reply.substring(reply.indexOf('{'))).getJSONObject("icestats")
+        val sources = stats.optJSONArray("source")
+            ?: org.json.JSONArray().apply { stats.optJSONObject("source")?.let { put(it) } }
+        val mount = "/" + prefs.getString("mount", "").orEmpty().trim().trimStart('/')
+        for (i in 0 until sources.length()) {
+            val source = sources.getJSONObject(i)
+            if (source.optString("listenurl").endsWith(mount)) return source.optInt("listeners", -1)
+        }
+        return -1
+    }
+
+    private fun fetch(path: String): String {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val host = prefs.getString("host", "").orEmpty()
+        return Socket().use { connection ->
+            connection.connect(InetSocketAddress(host, prefs.getInt("port", 8000)), 6000)
+            connection.soTimeout = 6000
+            connection.getOutputStream().write(("GET " + path + " HTTP/1.0\r\nHost: " + host +
+                "\r\nUser-Agent: Mozilla/5.0 DonutDJPro\r\n\r\n").toByteArray())
+            val input = connection.getInputStream()
+            val bytes = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(4096)
+            while (bytes.size() < 200000) {
+                val count = input.read(chunk)
+                if (count < 0) break
+                bytes.write(chunk, 0, count)
+            }
+            bytes.toString("UTF-8")
         }
     }
 
