@@ -2434,8 +2434,7 @@ class MainActivity : AppCompatActivity() {
             val seconds = (android.os.SystemClock.elapsedRealtime() - BroadcastService.onAirSince) / 1000L
             val time = String.format(java.util.Locale.US, "%d:%02d:%02d",
                 seconds / 3600L, seconds / 60L % 60L, seconds % 60L)
-            val people = BroadcastService.listeners
-            "ON AIR " + time + "  •  👂 " + (if (people < 0) "–" else people.toString())
+            "ON AIR " + time
         }
         airInfo?.let { if (it.text.toString() != label) it.text = label }
     }
