@@ -23,8 +23,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.widget.Toast
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
@@ -56,6 +58,9 @@ class BroadcastService : Service() {
 
     @Volatile private var running = false
     @Volatile private var socket: Socket? = null
+    // When the current send began (0 = none), used to notice a frozen connection.
+    @Volatile private var sendingSince = 0L
+    @Volatile private var resendTitle = false
     private var projection: MediaProjection? = null
     private var recorder: AudioRecord? = null
 
@@ -126,7 +131,7 @@ class BroadcastService : Service() {
         try {
             val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
             val bitrate = prefs.getInt("bitrate", 128)
-            val output = connect(bitrate)
+            var output = connect(bitrate)
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 2)
             format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate * 1000)
@@ -144,6 +149,17 @@ class BroadcastService : Service() {
             val pcm = ByteArray(4096)
             val info = MediaCodec.BufferInfo()
             var frames = 0L
+            // Sends encoded audio; a lost connection is opened again.
+            fun send() {
+                try {
+                    sendingSince = SystemClock.elapsedRealtime()
+                    drain(codec, info, output)
+                    sendingSince = 0L
+                } catch (_: IOException) {
+                    sendingSince = 0L
+                    if (running) output = reconnect(bitrate)
+                }
+            }
             while (running) {
                 val count = record.read(pcm, 0, pcm.size)
                 if (count < 0) throw IllegalStateException("Audio capture stopped")
@@ -184,7 +200,7 @@ class BroadcastService : Service() {
                 }
                 var index = codec.dequeueInputBuffer(10000)
                 while (index < 0 && running) {
-                    drain(codec, info, output)
+                    send()
                     index = codec.dequeueInputBuffer(10000)
                 }
                 if (index >= 0) {
@@ -194,7 +210,7 @@ class BroadcastService : Service() {
                     codec.queueInputBuffer(index, 0, count, frames * 1_000_000L / SAMPLE_RATE, 0)
                     frames += count / 4
                 }
-                drain(codec, info, output)
+                send()
             }
         } catch (e: Exception) {
             if (running) message = "Radio stopped: " + (e.message ?: e.javaClass.simpleName)
@@ -226,6 +242,35 @@ class BroadcastService : Service() {
     private fun closeMic(record: AudioRecord) {
         try { record.stop() } catch (_: Exception) {}
         try { record.release() } catch (_: Exception) {}
+    }
+
+    // Keeps trying until the server answers or the DJ taps STOP.
+    private fun reconnect(bitrate: Int): OutputStream {
+        connected = false
+        show("Connection lost. Reconnecting…")
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(NOTIFICATION_ID, notification("Reconnecting…"))
+        while (running) {
+            try { socket?.close() } catch (_: Exception) {}
+            var waited = 0
+            while (running && waited < 30) {
+                Thread.sleep(100)
+                waited++
+            }
+            if (!running) break
+            try {
+                val output = connect(bitrate)
+                if (!running) break
+                connected = true
+                resendTitle = true
+                show("Back on air")
+                manager.notify(NOTIFICATION_ID, notification("ON AIR"))
+                return output
+            } catch (_: Exception) {
+                // Server or internet still unavailable: try again.
+            }
+        }
+        throw IOException("Stopped")
     }
 
     private fun connect(bitrate: Int): OutputStream {
@@ -269,8 +314,17 @@ class BroadcastService : Service() {
         var sent = ""
         var warned = false
         while (running) {
+            val started = sendingSince
+            if (started != 0L && SystemClock.elapsedRealtime() - started > 15000L) {
+                // Frozen connection: closing it makes the app reconnect.
+                try { socket?.close() } catch (_: Exception) {}
+            }
+            if (resendTitle) {
+                resendTitle = false
+                sent = ""
+            }
             val song = nowPlaying
-            if (song.isNotEmpty() && song != sent) {
+            if (connected && song.isNotEmpty() && song != sent) {
                 if (sendTitle(song)) {
                     sent = song
                 } else if (!warned) {
@@ -342,7 +396,12 @@ class BroadcastService : Service() {
                 buffer.position(info.offset)
                 buffer.limit(info.offset + info.size)
                 buffer.get(packet, 7, info.size)
-                output.write(packet)
+                try {
+                    output.write(packet)
+                } catch (e: IOException) {
+                    codec.releaseOutputBuffer(index, false)
+                    throw e
+                }
             }
             codec.releaseOutputBuffer(index, false)
         }
