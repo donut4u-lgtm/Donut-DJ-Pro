@@ -52,6 +52,8 @@ class MainActivity : AppCompatActivity() {
     private var fadeStartedAt = 0L
     private var fadeFrom = 0
     private var fadeTo = 0
+    // The song being faded out, so it is replaced only once.
+    private var fadeSong: String? = null
     // Music level while talking, in percent.
     private var talkMusicPercent = 25
     private var micFxButton: Button? = null
@@ -580,6 +582,8 @@ class MainActivity : AppCompatActivity() {
                 // The faded-out deck stops and gets its next song ready.
                 val old = if (fadeTo == 100) 0 else 1
                 player(old).pause()
+                // It may already have ended and been replaced by the queue.
+                if (loadedTrackUris[old] == fadeSong) prepareDeck(old)
             }
             return
         }
@@ -589,14 +593,31 @@ class MainActivity : AppCompatActivity() {
             val total = current.duration
             if (!current.isPlaying || next.isPlaying || total < 20000L) continue
             val left = ((total - current.currentPosition) / current.playbackParameters.speed).toLong()
-            // The other deck needs a song that has not finished.
-            if (left > length || next.mediaItemCount == 0 || next.playerError != null ||
-                next.playbackState == androidx.media3.common.Player.STATE_ENDED) continue
+            if (left > length) continue
+            // Make sure the other deck has a song that is ready to play.
+            if (next.mediaItemCount == 0 || next.playerError != null ||
+                next.playbackState == androidx.media3.common.Player.STATE_ENDED) prepareDeck(1 - i)
+            if (next.mediaItemCount == 0) continue
+            fadeSong = loadedTrackUris[i]
             fadeFrom = crossfader.progress
             fadeTo = if (i == 0) 100 else 0
             fadeStartedAt = android.os.SystemClock.elapsedRealtime()
             next.play()
             return
+        }
+    }
+
+    // Puts the next waiting song on a stopped deck. With nothing waiting, the
+    // same song is rewound, so the radio does not go silent.
+    private fun prepareDeck(index: Int) {
+        val p = player(index)
+        p.pause()
+        val next = trackQueue[index].removeFirstOrNull()
+        if (next != null) {
+            loadTrack(index, next.uri)
+            p.pause()
+        } else if (p.playerError == null) {
+            p.seekTo(0)
         }
     }
 
