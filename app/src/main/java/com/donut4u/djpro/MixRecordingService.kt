@@ -37,6 +37,9 @@ class MixRecordingService : Service() {
         private const val SAMPLE_RATE = 48000
         private const val CHANNELS = 2
         private const val BITS = 16
+        /** True while a mix is being recorded. */
+        @Volatile var active = false
+            private set
     }
 
     @Volatile private var running = false
@@ -61,7 +64,10 @@ class MixRecordingService : Service() {
         createNotificationChannel()
         val notification = buildNotification("Recording the live DJ mix")
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            // Lets the mic keep working if the app is in the background.
+            if (Build.VERSION.SDK_INT >= 30) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            startForeground(NOTIFICATION_ID, notification, types)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
@@ -97,9 +103,12 @@ class MixRecordingService : Service() {
             val file = outputFile!!
             FileOutputStream(file).use { it.write(ByteArray(44)) }
             running = true
+            active = true
             recorder!!.startRecording()
             worker = thread(name = "DonutMixWavWriter") {
                 val buffer = ByteArray(8192)
+                var mic: AudioRecord? = null
+                val voice = ShortArray(2048)
                 try {
                     FileOutputStream(file, true).use { stream ->
                         while (running) {
@@ -113,6 +122,29 @@ class MixRecordingService : Service() {
                                     i += 4
                                 }
                             }
+                            // Voice over: record the microphone while TALK is on.
+                            if (BroadcastService.micOn && mic == null) {
+                                mic = openMic()
+                            } else if (!BroadcastService.micOn && mic != null) {
+                                closeMic(mic)
+                                mic = null
+                            }
+                            val input = mic
+                            if (input != null && count > 0) {
+                                val spoken = input.read(voice, 0, count / 4, AudioRecord.READ_NON_BLOCKING)
+                                var frame = 0
+                                while (frame < spoken && frame * 4 + 3 < count) {
+                                    val talk = voice[frame] * BroadcastService.micGain
+                                    for (side in 0..1) {
+                                        val at = frame * 4 + side * 2
+                                        val music = ((buffer[at].toInt() and 0xFF) or (buffer[at + 1].toInt() shl 8)).toShort()
+                                        val mixed = (music + talk).toInt().coerceIn(-32768, 32767)
+                                        buffer[at] = mixed.toByte()
+                                        buffer[at + 1] = (mixed shr 8).toByte()
+                                    }
+                                    frame++
+                                }
+                            }
                             if (count > 0) stream.write(buffer, 0, count)
                             else if (count < 0 && running) throw IllegalStateException("Audio capture read failed: $count")
                         }
@@ -122,6 +154,8 @@ class MixRecordingService : Service() {
                 } catch (e: Exception) {
                     failure = e.message ?: "Recording failed"
                 } finally {
+                    mic?.let { closeMic(it) }
+                    BroadcastService.micOn = false
                     stopCaptureResources()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     val resultMessage = failure?.let { "WAV export failed: $it" }
@@ -137,6 +171,27 @@ class MixRecordingService : Service() {
             showResultNotification("Recording could not start: ${failure}")
             stopSelf()
         }
+    }
+
+    private fun openMic(): AudioRecord? = try {
+        val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val record = AudioRecord(android.media.MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 8192))
+        if (record.state == AudioRecord.STATE_INITIALIZED) {
+            record.startRecording()
+            record
+        } else {
+            record.release()
+            null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun closeMic(record: AudioRecord) {
+        try { record.stop() } catch (_: Exception) {}
+        try { record.release() } catch (_: Exception) {}
     }
 
     private fun finishCapture() {
@@ -202,6 +257,7 @@ class MixRecordingService : Service() {
 
     private fun stopCaptureResources() {
         running = false
+        active = false
         try { recorder?.stop() } catch (_: Exception) {}
         try { recorder?.release() } catch (_: Exception) {}
         recorder = null
