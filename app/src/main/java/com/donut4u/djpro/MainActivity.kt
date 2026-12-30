@@ -64,6 +64,25 @@ class MainActivity : AppCompatActivity() {
     private var songsSinceId = 0
     private var lastCountedSong: String? = null
     private var stationButton: Button? = null
+    // Jingle recorder, time announcer and backup.
+    private var jingleRecorder: android.media.MediaRecorder? = null
+    private var jingleFile: java.io.File? = null
+    private var recordDialog: android.app.AlertDialog? = null
+    private var stationUri: String? = null
+    private var lastClockCheck = 0L
+    private val jinglePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startJingleRecording()
+        else Toast.makeText(this, "Microphone permission is needed to record", Toast.LENGTH_LONG).show()
+    }
+    private var announceTime = ""
+    private val announcePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        it?.let { uri -> keepAccess(uri); addAnnouncement(announceTime, uri.toString()) }
+    }
+    private val backupWriter = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")) { it?.let { uri -> writeBackup(uri) } }
+    private val backupReader = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        it?.let { uri -> readBackup(uri) }
+    }
     private val stationPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
         it?.let { uri ->
             keepAccess(uri)
@@ -510,6 +529,12 @@ class MainActivity : AppCompatActivity() {
         mixer.addView(stationButton, LinearLayout.LayoutParams(-1, dp(36)))
         updateStationButton()
         mixer.addView(djButton("💾 PLAYLISTS", Color.WHITE) { showPlaylists() },
+            LinearLayout.LayoutParams(-1, dp(36)))
+        mixer.addView(djButton("🎙 JINGLE RECORDER", Color.rgb(255, 75, 180)) { showJingles() },
+            LinearLayout.LayoutParams(-1, dp(36)))
+        mixer.addView(djButton("⏰ TIME ANNOUNCER", Color.rgb(255, 190, 70)) { showAnnouncements() },
+            LinearLayout.LayoutParams(-1, dp(36)))
+        mixer.addView(djButton("🗂 BACKUP / RESTORE", Color.WHITE) { showBackupMenu() },
             LinearLayout.LayoutParams(-1, dp(36)))
         return mixer
     }
@@ -1390,6 +1415,7 @@ class MainActivity : AppCompatActivity() {
         updateAirButton()
         updateAirInfo()
         updateStationId()
+        checkAnnouncements()
         updateAutoDj()
         updateNowPlaying()
         for (i in 0..1) {
@@ -2474,10 +2500,16 @@ class MainActivity : AppCompatActivity() {
     private fun playStationId() {
         val saved = extraPrefs().getString("station_uri", null) ?: return
         songsSinceId = 0
+        playJingle(saved)
+    }
+
+    // Plays one jingle over the music, on the phone and on the radio.
+    private fun playJingle(saved: String) {
         try {
             val jingle = stationPlayer ?: createRoutedPlayer(DeckFxAudioProcessor()).also { stationPlayer = it }
-            if (jingle.mediaItemCount == 0) {
+            if (stationUri != saved || jingle.mediaItemCount == 0) {
                 jingle.setMediaItem(MediaItem.fromUri(Uri.parse(saved)))
+                stationUri = saved
             }
             jingle.prepare()
             jingle.seekTo(0)
@@ -2485,7 +2517,7 @@ class MainActivity : AppCompatActivity() {
             stationPlaying = true
             applyVolumes()
         } catch (_: Exception) {
-            Toast.makeText(this, "Station ID file cannot play", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Jingle file cannot play", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2617,6 +2649,248 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Playlist loaded", Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
             Toast.makeText(this, "Cannot open this playlist", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun jingleFolder() = java.io.File(filesDir, "jingles").apply { mkdirs() }
+
+    private fun jingles(): List<java.io.File> =
+        jingleFolder().listFiles()?.filter { it.length() > 0L }?.sortedBy { it.name }.orEmpty()
+
+    private fun dialog() = android.app.AlertDialog.Builder(this)
+
+    private fun showJingles() {
+        val files = jingles()
+        val choices = arrayOf("● RECORD a new jingle") + files.map { it.nameWithoutExtension }.toTypedArray()
+        dialog().setTitle("Jingle recorder")
+            .setItems(choices) { _, which ->
+                if (which > 0) showJingle(files[which - 1])
+                else if (BroadcastService.micOn) {
+                    Toast.makeText(this, "Mute the on-air mic first", Toast.LENGTH_SHORT).show()
+                } else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED) startJingleRecording()
+                else jinglePermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+            .show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startJingleRecording() {
+        var number = 1
+        while (java.io.File(jingleFolder(), "Jingle " + number + ".m4a").exists()) number++
+        val file = java.io.File(jingleFolder(), "Jingle " + number + ".m4a")
+        val recorder = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(this)
+            else android.media.MediaRecorder()
+        try {
+            recorder.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+            recorder.setAudioSamplingRate(44100)
+            recorder.setAudioEncodingBitRate(128000)
+            recorder.setOutputFile(file.absolutePath)
+            recorder.prepare()
+            recorder.start()
+        } catch (_: Exception) {
+            recorder.release()
+            file.delete()
+            Toast.makeText(this, "Cannot start recording", Toast.LENGTH_LONG).show()
+            return
+        }
+        jingleRecorder = recorder
+        jingleFile = file
+        recordDialog = dialog().setTitle("● Recording…")
+            .setMessage("Speak now. Pause the music first, or it will be recorded too.")
+            .setPositiveButton("STOP") { _, _ -> stopJingleRecording(true) }
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun stopJingleRecording(showResult: Boolean) {
+        val recorder = jingleRecorder ?: return
+        jingleRecorder = null
+        val file = jingleFile
+        // Stopping too quickly throws and leaves an unusable file.
+        val saved = try { recorder.stop(); true } catch (_: Exception) { false }
+        recorder.release()
+        recordDialog?.dismiss()
+        recordDialog = null
+        if (!saved) file?.delete()
+        else if (showResult && file != null) showJingle(file)
+    }
+
+    private fun showJingle(file: java.io.File) {
+        val uri = Uri.fromFile(file).toString()
+        val choices = arrayOf("▶ Play (also heard on air)", "Use as Station ID",
+            "Put on a sampler pad", "Delete")
+        dialog().setTitle(file.nameWithoutExtension)
+            .setItems(choices) { _, which ->
+                when (which) {
+                    0 -> { stationUri = null; playJingle(uri) }
+                    1 -> {
+                        val every = extraPrefs().getInt("station_every", 0)
+                        extraPrefs().edit().putString("station_uri", uri)
+                            .putInt("station_every", if (every == 0) 3 else every).apply()
+                        updateStationButton()
+                        Toast.makeText(this, "Station ID set", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> jingleToPad(uri)
+                    else -> {
+                        file.delete()
+                        stationUri = null
+                        if (extraPrefs().getString("station_uri", null) == uri) {
+                            extraPrefs().edit().remove("station_uri").apply()
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun jingleToPad(uri: String) {
+        val pads = Array(16) { "Pad " + (it + 1) + "  " + padLabel(it) }
+        dialog().setTitle("Choose a pad")
+            .setItems(pads) { _, pad ->
+                samplePrefs().edit().putString("pad_" + pad, uri).apply()
+                samplePlayers[pad]?.clearMediaItems()
+                root.findViewWithTag<Button>("pad_play_" + pad)?.text = padLabel(pad)
+                Toast.makeText(this, "Added to pad " + (pad + 1), Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    // Each entry is {"time": "HH:mm", "uri": …, "done": day of year it last played}.
+    private fun announcements() = try {
+        org.json.JSONArray(extraPrefs().getString("announcements", "[]") ?: "[]")
+    } catch (_: Exception) {
+        org.json.JSONArray()
+    }
+
+    private fun addAnnouncement(time: String, uri: String) {
+        if (time.isEmpty()) return
+        val list = announcements().put(org.json.JSONObject().put("time", time).put("uri", uri))
+        extraPrefs().edit().putString("announcements", list.toString()).apply()
+        Toast.makeText(this, "Will play at " + time + " while the app is open", Toast.LENGTH_LONG).show()
+    }
+
+    private fun showAnnouncements() {
+        val list = announcements()
+        val choices = Array(list.length() + 1) { n ->
+            if (n == 0) "＋ ADD a time" else {
+                val item = list.getJSONObject(n - 1)
+                item.getString("time") + "  •  " +
+                    (Uri.parse(item.getString("uri")).lastPathSegment ?: "audio").substringAfterLast('/')
+            }
+        }
+        dialog().setTitle("Time announcer (tap a time to delete)")
+            .setItems(choices) { _, which ->
+                if (which == 0) pickAnnouncementTime()
+                else {
+                    list.remove(which - 1)
+                    extraPrefs().edit().putString("announcements", list.toString()).apply()
+                    Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
+    }
+
+    private fun pickAnnouncementTime() {
+        val now = java.util.Calendar.getInstance()
+        android.app.TimePickerDialog(this, { _, hour, minute ->
+            announceTime = String.format(Locale.US, "%02d:%02d", hour, minute)
+            val files = jingles()
+            val choices = arrayOf("Choose an audio file") + files.map { it.nameWithoutExtension }.toTypedArray()
+            dialog().setTitle("What plays at " + announceTime + "?")
+                .setItems(choices) { _, which ->
+                    if (which == 0) announcePicker.launch(arrayOf("audio/*"))
+                    else addAnnouncement(announceTime, Uri.fromFile(files[which - 1]).toString())
+                }
+                .show()
+        }, now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE), false).show()
+    }
+
+    private fun checkAnnouncements() {
+        val elapsed = android.os.SystemClock.elapsedRealtime()
+        if (elapsed - lastClockCheck < 1000L || stationPlaying) return
+        lastClockCheck = elapsed
+        val calendar = java.util.Calendar.getInstance()
+        val time = String.format(Locale.US, "%02d:%02d",
+            calendar.get(java.util.Calendar.HOUR_OF_DAY), calendar.get(java.util.Calendar.MINUTE))
+        val day = calendar.get(java.util.Calendar.DAY_OF_YEAR)
+        val list = announcements()
+        for (n in 0 until list.length()) {
+            val item = list.getJSONObject(n)
+            // Once a day for each entry.
+            if (item.optString("time") != time || item.optInt("done") == day) continue
+            item.put("done", day)
+            extraPrefs().edit().putString("announcements", list.toString()).apply()
+            playJingle(item.getString("uri"))
+            return
+        }
+    }
+
+    private fun showBackupMenu() {
+        dialog().setTitle("Backup / Restore")
+            .setItems(arrayOf("Save a backup file", "Restore from a backup file")) { _, which ->
+                if (which == 0) backupWriter.launch("DonutDJ-backup.json")
+                else backupReader.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
+            }
+            .show()
+    }
+
+    private val backupNames = arrayOf("donut_dj_radio", "donut_dj_playlists", "donut_dj_extras",
+        "donut_dj_sampler_memory")
+
+    private fun writeBackup(target: Uri) {
+        try {
+            val backup = org.json.JSONObject().put("app", "donut-dj-pro")
+            for (name in backupNames) {
+                val values = org.json.JSONObject()
+                getSharedPreferences(name, MODE_PRIVATE).all.forEach { (key, value) ->
+                    // The radio password is never written to the file.
+                    if (!(name == "donut_dj_radio" && key == "password")) values.put(key, value)
+                }
+                backup.put(name, values)
+            }
+            val audio = org.json.JSONObject()
+            jingles().forEach { audio.put(it.name, Base64.encodeToString(it.readBytes(), Base64.NO_WRAP)) }
+            backup.put("jingles", audio)
+            contentResolver.openOutputStream(target, "wt")?.use { it.write(backup.toString().toByteArray()) }
+                ?: throw IllegalStateException("Cannot write")
+            Toast.makeText(this, "Backup saved (without the radio password)", Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Backup failed", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun readBackup(source: Uri) {
+        try {
+            val text = contentResolver.openInputStream(source)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                ?: throw IllegalStateException("Cannot read")
+            val backup = org.json.JSONObject(text)
+            require(backup.optString("app") == "donut-dj-pro")
+            val audio = backup.optJSONObject("jingles") ?: org.json.JSONObject()
+            audio.keys().forEach { name ->
+                // Only the plain file name is used, so nothing is written elsewhere.
+                java.io.File(jingleFolder(), java.io.File(name).name)
+                    .writeBytes(Base64.decode(audio.getString(name), Base64.NO_WRAP))
+            }
+            for (name in backupNames) {
+                val values = backup.optJSONObject(name) ?: continue
+                val editor = getSharedPreferences(name, MODE_PRIVATE).edit()
+                values.keys().forEach { key ->
+                    when (val value = values.get(key)) {
+                        is Int -> editor.putInt(key, value)
+                        is Boolean -> editor.putBoolean(key, value)
+                        is String -> editor.putString(key, value)
+                    }
+                }
+                editor.apply()
+            }
+            stationUri = null
+            Toast.makeText(this, "Restored. Close and reopen the app, then type your radio password.",
+                Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "This is not a Donut DJ backup file", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -3436,6 +3710,7 @@ class MainActivity : AppCompatActivity() {
         deckB.release()
         samplePlayers.forEach { it?.release() }
         stationPlayer?.release()
+        stopJingleRecording(false)
         audioEffectSessionIds[0] = -1
         audioEffectSessionIds[1] = -1
         eq.forEach { try { it?.release() } catch (_: Exception) {} }
