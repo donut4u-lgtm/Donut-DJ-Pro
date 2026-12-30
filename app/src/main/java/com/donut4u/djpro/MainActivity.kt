@@ -46,6 +46,12 @@ class MainActivity : AppCompatActivity() {
     private var radioRequested = false
     private var airButton: Button? = null
     private var talkButton: Button? = null
+    // PA: plays the microphone through the phone or speaker while off air.
+    @Volatile private var paRunning = false
+    private val talkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) Toast.makeText(this, "Microphone permission is needed", Toast.LENGTH_LONG).show()
+        else Toast.makeText(this, "Now tap TALK again", Toast.LENGTH_SHORT).show()
+    }
     // Auto DJ: fades to the other deck near the end of each song.
     private var autoDj = false
     private var autoDjButton: Button? = null
@@ -458,6 +464,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Go off air before recording", Toast.LENGTH_SHORT).show()
             } else if (!recording) {
                 radioRequested = false
+                BroadcastService.micOn = false
                 if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     recordAudioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
                 } else {
@@ -481,14 +488,22 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(2) })
         mixer.addView(radioRow)
         talkButton = djButton("🎤 TALK", Color.rgb(0, 245, 210)) {
-            if (BroadcastService.connected) {
-                BroadcastService.micOn = !BroadcastService.micOn
-                updateAirButton()
-            } else {
-                Toast.makeText(this, "Go on air first, then tap TALK", Toast.LENGTH_SHORT).show()
-            }
+            toggleTalk()
         }
         mixer.addView(talkButton, LinearLayout.LayoutParams(-1, dp(36)))
+        lateinit var talkModeButton: Button
+        fun talkModeLabel() = if (extraPrefs().getInt("talk_mode", 0) == 1) "OFF-AIR TALK: SPEAKER"
+            else "OFF-AIR TALK: FACEBOOK"
+        talkModeButton = djButton(talkModeLabel(), Color.LTGRAY) {
+            val mode = 1 - extraPrefs().getInt("talk_mode", 0)
+            extraPrefs().edit().putInt("talk_mode", mode).apply()
+            BroadcastService.micOn = false
+            paRunning = false
+            talkModeButton.text = talkModeLabel()
+            if (mode == 1) Toast.makeText(this, "Keep the mic away from the speaker to avoid loud feedback",
+                Toast.LENGTH_LONG).show()
+        }
+        mixer.addView(talkModeButton, LinearLayout.LayoutParams(-1, dp(36)))
         autoDjButton = djButton(if (autoDj) "AUTO DJ: ON" else "AUTO DJ: OFF", Color.rgb(151, 125, 255)) {
             setAutoDj(!autoDj)
         }
@@ -539,6 +554,65 @@ class MainActivity : AppCompatActivity() {
         return mixer
     }
 
+    private fun toggleTalk() {
+        val speaker = extraPrefs().getInt("talk_mode", 0) == 1
+        val sending = BroadcastService.connected || MixRecordingService.active
+        // Facebook mode only lowers the music, so this app does not need the mic.
+        if (!BroadcastService.micOn && (sending || speaker) &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            talkPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        BroadcastService.micOn = !BroadcastService.micOn
+        if (BroadcastService.micOn && speaker && !sending && !BroadcastService.active) startPa()
+        updateAirButton()
+    }
+
+    // Stops by itself when TALK ends, or when the radio or recording takes over.
+    private fun startPa() {
+        if (paRunning) return
+        paRunning = true
+        kotlin.concurrent.thread(name = "DonutPa") {
+            var mic: android.media.AudioRecord? = null
+            var out: android.media.AudioTrack? = null
+            try {
+                val rate = 44100
+                val mono = android.media.AudioFormat.CHANNEL_IN_MONO
+                val pcm = android.media.AudioFormat.ENCODING_PCM_16BIT
+                val inputSize = maxOf(android.media.AudioRecord.getMinBufferSize(rate, mono, pcm), 2048)
+                mic = android.media.AudioRecord(android.media.MediaRecorder.AudioSource.MIC,
+                    rate, mono, pcm, inputSize)
+                val outputSize = maxOf(android.media.AudioTrack.getMinBufferSize(rate,
+                    android.media.AudioFormat.CHANNEL_OUT_MONO, pcm), 2048)
+                out = android.media.AudioTrack.Builder()
+                    .setAudioAttributes(android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA).build())
+                    .setAudioFormat(android.media.AudioFormat.Builder().setEncoding(pcm).setSampleRate(rate)
+                        .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(outputSize)
+                    .build()
+                mic.startRecording()
+                out.play()
+                val voice = ShortArray(512)
+                while (paRunning && BroadcastService.micOn && !BroadcastService.active &&
+                    !MixRecordingService.active) {
+                    val count = mic.read(voice, 0, voice.size)
+                    if (count <= 0) break
+                    for (i in 0 until count) {
+                        voice[i] = (voice[i] * BroadcastService.micGain).toInt().coerceIn(-32768, 32767).toShort()
+                    }
+                    out.write(voice, 0, count)
+                }
+            } catch (_: Exception) {
+                runOnUiThread { Toast.makeText(this, "Speaker mic could not start", Toast.LENGTH_SHORT).show() }
+            } finally {
+                try { mic?.release() } catch (_: Exception) {}
+                try { out?.release() } catch (_: Exception) {}
+                paRunning = false
+            }
+        }
+    }
+
     private fun toggleOnAir() {
         val host = getSharedPreferences(BroadcastService.PREFS, MODE_PRIVATE).getString("host", "")
         when {
@@ -553,6 +627,7 @@ class MainActivity : AppCompatActivity() {
                 recordAudioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
             }
             else -> {
+                BroadcastService.micOn = false
                 radioRequested = true
                 requestMixCaptureConsent()
             }
@@ -573,7 +648,7 @@ class MainActivity : AppCompatActivity() {
             else -> "📡 GO ON AIR"
         }
         airButton?.let { if (it.text.toString() != label) it.text = label }
-        val talk = if (BroadcastService.micOn) "🔴 MIC LIVE • TAP TO MUTE" else "🎤 TALK"
+        val talk = if (BroadcastService.micOn) "🔴 TALKING • TAP TO END" else "🎤 TALK"
         talkButton?.let { if (it.text.toString() != talk) it.text = talk }
     }
 
@@ -3711,6 +3786,7 @@ class MainActivity : AppCompatActivity() {
         samplePlayers.forEach { it?.release() }
         stationPlayer?.release()
         stopJingleRecording(false)
+        paRunning = false
         audioEffectSessionIds[0] = -1
         audioEffectSessionIds[1] = -1
         eq.forEach { try { it?.release() } catch (_: Exception) {} }
